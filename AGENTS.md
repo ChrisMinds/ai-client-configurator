@@ -26,7 +26,7 @@
 ## Gitee Go 云构建
 - `.workflow/build.yml`：推送到 `main` 时运行测试并交叉编译 Windows exe，只产出制品不发布。
 - `.workflow/release.yml`：推送 `V*` tag 时构建并调用 `release@gitee` 插件，自动创建/更新发行版并上传 exe、`SHA256SUMS.txt`、zip。
-- 构建逻辑在 `scripts/ci-build.sh`：Gitee Go 内置 `build@golang` 插件版本过旧，改用 `build@gcc` 的 Ubuntu 环境下载 Go 1.26.7 后 `go test` + `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -buildvcs=false -tags desktop,production`。
+- 构建逻辑在 `scripts/ci-build.sh`：Gitee Go 内置 `build@golang` 插件版本过旧，改用 `build@gcc` 的 Ubuntu 环境下载 Go 1.26.7；Linux runner 用 `GOOS=windows go test -exec=/bin/true ./...` 仅编译测试（项目依赖 Windows 包，不能直接在 Linux 运行），再用 `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -buildvcs=false -tags desktop,production` 交叉编译。
 - 版本号从 `internal/app/app.go` 的 `Version` 读取；发版说明可放在 `release-notes/V<版本>.md`，不存在时使用默认说明。
 - 流水线通过 `GITEE_PARAMS` 把算出的 `RELEASE_TAG` 传给 Release 阶段。
 
