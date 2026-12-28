@@ -36,7 +36,7 @@ stages:
         name: release_gitee
         displayName: 创建 Gitee 发行版
         releaseName: ${RELEASE_TAG}
-        description: bin/RELEASE_NOTES.md
+        description: release-notes/${RELEASE_TAG}.md
         tagName: ${RELEASE_TAG}
         upstreamArtifact:
           - RELEASE_ARTIFACTS
