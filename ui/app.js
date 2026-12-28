@@ -64,9 +64,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   } catch (err) {
     // Older backends without Version keep the default tag.
   }
-  // The upstream Base URL is intentionally not persisted; every launch starts empty.
-  currentEndpoint = '';
-  document.getElementById('baseUrlInput').value = '';
+  try {
+    currentEndpoint = (await App.CurrentEndpoint()) || '';
+  } catch (err) {
+    currentEndpoint = '';
+  }
+  document.getElementById('baseUrlInput').value = currentEndpoint;
   await scan();
   checkUpdate(true);
 });

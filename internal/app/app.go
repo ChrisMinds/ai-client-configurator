@@ -146,14 +146,17 @@ func (a *App) CurrentEndpoint() string {
 	return a.Endpoint.BaseV1
 }
 
-// SetEndpoint validates the base URL and uses it for this session only.
-// The upstream address is never persisted, so each launch starts empty.
+// SetEndpoint validates the base URL, makes it current and remembers it for
+// the next launch. Only the endpoint is persisted, never a key.
 func (a *App) SetEndpoint(baseURL string) (string, error) {
 	endpoint, err := adapter.ParseEndpoint(baseURL)
 	if err != nil {
 		return "", err
 	}
 	a.Endpoint = endpoint
+	saved := settings.Load()
+	saved.BaseURL = endpoint.BaseV1
+	_ = settings.Save(saved)
 	return endpoint.BaseV1, nil
 }
 

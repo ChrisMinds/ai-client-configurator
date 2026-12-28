@@ -9,6 +9,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/windows"
 
+	"ai-client-configurator/internal/adapter"
 	"ai-client-configurator/internal/app"
 	"ai-client-configurator/internal/clients"
 	"ai-client-configurator/internal/settings"
@@ -22,7 +23,13 @@ func main() {
 		return
 	}
 	a := &app.App{}
-	clients.SetPathOverrides(settings.Load().ClientPaths)
+	saved := settings.Load()
+	clients.SetPathOverrides(saved.ClientPaths)
+	if saved.BaseURL != "" {
+		if endpoint, err := adapter.ParseEndpoint(saved.BaseURL); err == nil {
+			a.Endpoint = endpoint
+		}
+	}
 
 	err := wails.Run(&options.App{
 		Title:     "AI 客户端配置器 V" + app.Version,
