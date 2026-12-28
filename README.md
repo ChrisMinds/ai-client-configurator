@@ -1,0 +1,79 @@
+# AI 客户端配置器
+
+当前版本：V0.9
+
+Windows 桌面工具（Go + Wails v2）：扫描本机已安装的 AI 编码客户端，把一个 OpenAI 兼容的第三方模型接口一键写入它们的配置。工具不绑定任何模型服务商，上游地址由使用者填写。
+
+## 支持的客户端
+
+| 客户端 | 级别 | 写入方式 |
+| --- | --- | --- |
+| WorkBuddy | A 自动 | `~/.workbuddy/models.json` |
+| Codex CLI | A 自动 | `~/.codex/config.toml` + 用户环境变量 `AICC_API_KEY` |
+| Claude Code | A 自动 | `~/.claude/settings.json` env 块 |
+| Aider | A 自动 | `~/.aider.conf.yml`（`openai/` 前缀三键） |
+| Continue | A 自动 | `~/.continue/config.yaml`（roles=[chat,edit,apply]） |
+| Qoder CLI | B 辅助 | 引导走官方 `/model` 向导 |
+| Qoder IDE | B 实验 | 国际版 UI 自动化（CLI 入口）；CN 版回退手动 |
+| Trae IDE | C 手动 | 检测与官方文档链接（含 CN 版） |
+| Trae SOLO | C 手动 | 检测与官方文档链接 |
+
+## 使用方式
+
+1. 填写上游 Base URL（`https://host` 或 `https://host/v1` 均可，工具会归一化；该地址会记住，下次启动自动填入）。
+2. 输入 API Key，验证并拉取可用模型；点击「选择模型」可多选，第一个勾选的作为默认模型。
+3. 勾选客户端，开始配置。
+
+## 自动更新
+
+- 更新源为 Gitee Releases：公开仓库为 [mintforge/ai-client-configurator](https://gitee.com/mintforge/ai-client-configurator)，更新源路径在 `internal/updater/config.go` 的 `RepoPath`。
+- 启动时静默检查一次，右上角「检查更新」可手动检查；发现新版本后弹层展示版本号与更新说明。
+- 自动更新流程：下载 `AI-Client-Configurator-V<版本>.exe` → 用发行版附件 `SHA256SUMS.txt` 校验 SHA-256 → 提示重启并自动替换 exe 后重新启动。
+- 如果 exe 所在目录没有写入权限、或发行版缺少 exe / 校验文件，会自动回退为打开 Gitee 发行版页面手动下载。
+- 发布新版本时，请把 `AI-Client-Configurator-V<版本>.exe` 和 `SHA256SUMS.txt` 一起上传到 Gitee 发行版附件；`SHA256SUMS.txt` 每行格式为 `<sha256>  <文件名>`。
+
+## 行为约定
+
+- API Key 只在本次运行内存中使用，不落盘、不持久化、不同步；只有上游 Base URL 会被记入 `%APPDATA%\ai-client-configurator\config.json`。
+- 模型多选按客户端能力分流：WorkBuddy、Continue 一次写入全部所选模型（默认模型为第一个勾选的）；Codex CLI、Claude Code、Aider 的配置契约只保存一个模型，仅写入默认模型，其余模型需在客户端内切换，结果中会明确提示。
+- 客户端安装在非常规目录时：检测会额外读取注册表卸载项的 `DisplayIcon` / `UninstallString`、`App Paths`，以及正在运行进程的可执行文件路径；仍找不到的可点击卡片上的「定位程序」手动选择 exe（如 WorkBuddy 装在 `D:\Apps\WorkBuddy\WorkBuddy.exe`），路径会记入本机配置，下次启动自动复用。
+- 配置检查只读结构，不提取、不展示已有凭据。
+- 写入前按客户端备份（同目录 `<文件名>.aicc-backup-<时间戳>`，最多 3 份），原子替换；保留无关字段与已有第三方配置，目标键已指向其他端点时报错不覆盖。
+- 一个客户端失败不影响其他客户端的独立事务，逐项报告结果。
+- 完整设计文档见 [docs/ai-client-configurator-feasibility.md](docs/ai-client-configurator-feasibility.md)。
+
+## 隐私
+
+- 本工具不包含遥测、统计、崩溃上报或任何自动上传日志的功能。
+- API Key 只在内存中使用，不写入本工具的配置文件、日志或网络请求之外的任何位置；写入目标客户端配置后的保管方式由对应客户端决定。
+- 本机仅保存非秘密配置：上游 Base URL 与手动定位的客户端路径（`%APPDATA%\ai-client-configurator\config.json`）。
+- 网络请求只会发往：用户填写的上游 Base URL、自动更新检查的 `gitee.com`。
+- 详见 [PRIVACY.md](PRIVACY.md)。
+
+## 免责声明
+
+本软件是第三方开源工具，与 WorkBuddy、Codex CLI、Claude Code、Aider、Continue、Qoder、Trae 等客户端的官方厂商无任何关联，也未获得其授权或认可；相关名称与商标归各自权利人所有。本软件按“现状”提供，不提供任何明示或默示担保，使用风险由使用者自行承担。请在使用前阅读 [DISCLAIMER.md](DISCLAIMER.md)。
+
+## 许可证
+
+本项目采用 [MIT License](LICENSE) 开源。第三方依赖许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+## 构建与测试
+
+依赖：Go 1.26+（Windows）、WebView2 运行时。
+
+```bash
+go build -trimpath -buildvcs=false -tags desktop,production -ldflags "-H windowsgui -s -w" -o bin/AI-Client-Configurator-V0.9.exe .
+go test ./...
+```
+
+产物为单文件 exe，无需安装。项目根目录的 `rsrc_windows_amd64.syso` 内嵌了任务栏与窗口图标（`build/windows/icon.ico`，资源组 ID 3，与 Wails 约定一致），重新生成后需随源码一起保留。
+
+Qoder IDE 实验性 UI 自动化通过 CLI 入口触发（Key 走 stdin）；建议另编一个控制台版 exe 便于查看输出：
+
+```bash
+go build -o bin/ai-client-configurator-cli.exe .
+printf '%s\n' "$KEY" | bin/ai-client-configurator-cli.exe --cli-configure=qoder-ide --model=<model-id> --base-url=https://gateway.example.com/v1 [--commit]
+```
+
+`--base-url` 可省略，此时使用界面中最近保存的地址。

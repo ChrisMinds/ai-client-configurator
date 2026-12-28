@@ -1,0 +1,420 @@
+package updater
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const (
+	maxExeSize      = 200 << 20
+	maxChecksumSize = 256 << 10
+)
+
+// Asset is a release attachment returned by the Gitee API.
+type Asset struct {
+	Name               string `json:"name"`
+	BrowserDownloadURL string `json:"browser_download_url"`
+}
+
+type release struct {
+	TagName string  `json:"tag_name"`
+	Name    string  `json:"name"`
+	Body    string  `json:"body"`
+	HTMLURL string  `json:"html_url"`
+	Assets  []Asset `json:"assets"`
+}
+
+// Info describes the update check result shown in the UI.
+type Info struct {
+	Current       string `json:"current"`
+	Latest        string `json:"latest"`
+	HasUpdate     bool   `json:"has_update"`
+	Notes         string `json:"notes,omitempty"`
+	ReleaseURL    string `json:"release_url,omitempty"`
+	ExeName       string `json:"exe_name,omitempty"`
+	CanAutoUpdate bool   `json:"can_auto_update"`
+	ExeURL        string `json:"-"`
+	ChecksumURL   string `json:"-"`
+}
+
+// Version is a numeric V-prefixed version such as V0.9 or V1.2.3.
+type Version struct {
+	Raw   string
+	Parts [4]int
+}
+
+// ParseVersion accepts V0.9, v0.9, 0.9 or up to four dot-separated numbers.
+func ParseVersion(raw string) (Version, error) {
+	trimmed := strings.TrimSpace(raw)
+	trimmed = strings.TrimPrefix(strings.TrimPrefix(trimmed, "V"), "v")
+	if trimmed == "" {
+		return Version{}, fmt.Errorf("无效版本号 %q", raw)
+	}
+	segs := strings.Split(trimmed, ".")
+	if len(segs) > 4 {
+		return Version{}, fmt.Errorf("无效版本号 %q", raw)
+	}
+	var parts [4]int
+	for i, seg := range segs {
+		if seg == "" {
+			return Version{}, fmt.Errorf("无效版本号 %q", raw)
+		}
+		n, err := strconv.Atoi(seg)
+		if err != nil || n < 0 {
+			return Version{}, fmt.Errorf("无效版本号 %q", raw)
+		}
+		parts[i] = n
+	}
+	return Version{Raw: raw, Parts: parts}, nil
+}
+
+// CompareVersions returns -1, 0 or 1.
+func CompareVersions(a, b Version) int {
+	for i := range a.Parts {
+		if a.Parts[i] < b.Parts[i] {
+			return -1
+		}
+		if a.Parts[i] > b.Parts[i] {
+			return 1
+		}
+	}
+	return 0
+}
+
+// DisplayVersion normalizes a version string to the V-prefixed form.
+func DisplayVersion(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if strings.HasPrefix(trimmed, "V") || strings.HasPrefix(trimmed, "v") {
+		return "V" + trimmed[1:]
+	}
+	return "V" + trimmed
+}
+
+// Client talks to the Gitee releases API.
+type Client struct {
+	BaseURL      string
+	Repo         string
+	HTTP         *http.Client
+	DownloadHTTP *http.Client
+}
+
+// NewClient returns a client for the configured public Gitee repository.
+func NewClient() *Client {
+	return &Client{
+		BaseURL: GiteeBase,
+		Repo:    RepoPath,
+		HTTP:    &http.Client{Timeout: 10 * time.Second},
+		DownloadHTTP: &http.Client{
+			Timeout: 10 * time.Minute,
+		},
+	}
+}
+
+func (c *Client) baseURL() string {
+	if strings.TrimSpace(c.BaseURL) != "" {
+		return strings.TrimRight(c.BaseURL, "/")
+	}
+	return GiteeBase
+}
+
+func (c *Client) isPlaceholderRepo() bool {
+	repo := strings.TrimSpace(c.Repo)
+	return repo == "" || strings.Contains(repo, "your-gitee-owner")
+}
+
+// Check queries the latest Gitee release and compares it with current.
+func (c *Client) Check(ctx context.Context, current string) (Info, error) {
+	if c.isPlaceholderRepo() {
+		return Info{}, errors.New("尚未配置 Gitee 更新仓库")
+	}
+	ownerRepo := strings.Split(strings.Trim(c.Repo, "/"), "/")
+	if len(ownerRepo) != 2 || ownerRepo[0] == "" || ownerRepo[1] == "" {
+		return Info{}, errors.New("更新仓库地址格式应为 owner/repo")
+	}
+	cur, err := ParseVersion(current)
+	if err != nil {
+		return Info{}, err
+	}
+	endpoint := c.baseURL() + "/api/v5/repos/" + url.PathEscape(ownerRepo[0]) + "/" + url.PathEscape(ownerRepo[1]) + "/releases/latest"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return Info{}, err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "AI-Client-Configurator/"+strings.TrimPrefix(DisplayVersion(current), "V"))
+	resp, err := c.httpClient().Do(req)
+	if err != nil {
+		return Info{}, errors.New("无法连接 Gitee，请检查网络")
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound:
+		return Info{}, errors.New("Gitee 仓库中还没有发布任何版本")
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return Info{}, errors.New("Gitee 拒绝访问或已限流，请稍后重试")
+	case http.StatusTooManyRequests:
+		return Info{}, errors.New("Gitee 请求过于频繁，请稍后重试")
+	default:
+		return Info{}, fmt.Errorf("检查更新失败，HTTP %d", resp.StatusCode)
+	}
+	var rel release
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&rel); err != nil {
+		return Info{}, errors.New("Gitee 返回的发行版数据格式不正确")
+	}
+	if strings.TrimSpace(rel.TagName) == "" {
+		return Info{}, errors.New("Gitee 发行版缺少版本标签")
+	}
+	latest, err := ParseVersion(rel.TagName)
+	if err != nil {
+		return Info{}, err
+	}
+	out := Info{
+		Current:    DisplayVersion(current),
+		Latest:     DisplayVersion(rel.TagName),
+		HasUpdate:  CompareVersions(latest, cur) > 0,
+		Notes:      strings.TrimSpace(rel.Body),
+		ReleaseURL: strings.TrimSpace(rel.HTMLURL),
+	}
+	if out.ReleaseURL == "" {
+		out.ReleaseURL = c.baseURL() + "/" + strings.Trim(c.Repo, "/") + "/releases"
+	}
+	for _, asset := range rel.Assets {
+		name := strings.TrimSpace(asset.Name)
+		if name == "" || strings.TrimSpace(asset.BrowserDownloadURL) == "" {
+			continue
+		}
+		if strings.EqualFold(name, ChecksumAssetName) {
+			out.ChecksumURL = asset.BrowserDownloadURL
+			continue
+		}
+		if !strings.HasSuffix(strings.ToLower(name), ".exe") {
+			continue
+		}
+		if out.ExeURL == "" || containsTag(name, rel.TagName) {
+			out.ExeName = name
+			out.ExeURL = asset.BrowserDownloadURL
+		}
+	}
+	out.CanAutoUpdate = out.ExeURL != "" && out.ChecksumURL != ""
+	return out, nil
+}
+
+func containsTag(name, tag string) bool {
+	tag = strings.TrimSpace(tag)
+	if tag == "" {
+		return false
+	}
+	return strings.Contains(strings.ToLower(name), strings.ToLower(tag))
+}
+
+func (c *Client) httpClient() *http.Client {
+	if c.HTTP != nil {
+		return c.HTTP
+	}
+	return &http.Client{Timeout: 10 * time.Second}
+}
+
+func (c *Client) downloadClient() *http.Client {
+	if c.DownloadHTTP != nil {
+		return c.DownloadHTTP
+	}
+	return &http.Client{Timeout: 10 * time.Minute}
+}
+
+func (c *Client) validateAssetURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return errors.New("更新包下载地址无效")
+	}
+	base, err := url.Parse(c.baseURL())
+	if err != nil {
+		return errors.New("更新源地址无效")
+	}
+	if strings.EqualFold(base.Scheme, "https") {
+		if !strings.EqualFold(u.Scheme, "https") {
+			return errors.New("更新包下载地址必须使用 HTTPS")
+		}
+		host := strings.ToLower(u.Hostname())
+		baseHost := strings.ToLower(base.Hostname())
+		if host != baseHost && !strings.HasSuffix(host, "."+baseHost) {
+			return errors.New("更新包下载地址不在受信任的 Gitee 域名下")
+		}
+	}
+	return nil
+}
+
+func (c *Client) fetchChecksum(ctx context.Context, rawURL, exeName string) (string, error) {
+	if err := c.validateAssetURL(rawURL); err != nil {
+		return "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "AI-Client-Configurator")
+	resp, err := c.httpClient().Do(req)
+	if err != nil {
+		return "", errors.New("下载校验文件失败，请检查网络")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("下载校验文件失败，HTTP %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxChecksumSize+1))
+	if err != nil {
+		return "", errors.New("读取校验文件失败")
+	}
+	if len(data) > maxChecksumSize {
+		return "", errors.New("校验文件过大")
+	}
+	want := strings.ToLower(filepath.Base(exeName))
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		hash := strings.ToLower(fields[0])
+		name := strings.ToLower(filepath.Base(strings.TrimPrefix(fields[1], "*")))
+		if name != want {
+			continue
+		}
+		if len(hash) != 64 {
+			return "", errors.New("校验文件中的 SHA-256 格式不正确")
+		}
+		if _, err := hex.DecodeString(hash); err != nil {
+			return "", errors.New("校验文件中的 SHA-256 格式不正确")
+		}
+		return hash, nil
+	}
+	return "", fmt.Errorf("校验文件中没有找到 %s 的 SHA-256", exeName)
+}
+
+// DownloadAndVerify downloads the release executable into destDir and verifies
+// its SHA-256 against the release's SHA256SUMS.txt. It returns the final path.
+func (c *Client) DownloadAndVerify(ctx context.Context, info Info, destDir string) (string, error) {
+	if info.ExeURL == "" || info.ChecksumURL == "" || info.ExeName == "" {
+		return "", errors.New("该发行版缺少 exe 或 SHA256SUMS.txt，无法自动更新")
+	}
+	expected, err := c.fetchChecksum(ctx, info.ChecksumURL, info.ExeName)
+	if err != nil {
+		return "", err
+	}
+	if err := c.validateAssetURL(info.ExeURL); err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(destDir, 0o700); err != nil {
+		return "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, info.ExeURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "AI-Client-Configurator")
+	resp, err := c.downloadClient().Do(req)
+	if err != nil {
+		return "", errors.New("下载更新包失败，请检查网络")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("下载更新包失败，HTTP %d", resp.StatusCode)
+	}
+	tmp, err := os.CreateTemp(destDir, "download-*.part")
+	if err != nil {
+		return "", err
+	}
+	tmpPath := tmp.Name()
+	defer func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+	}()
+	hasher := sha256.New()
+	written, err := io.Copy(io.MultiWriter(tmp, hasher), io.LimitReader(resp.Body, maxExeSize+1))
+	if err != nil {
+		return "", errors.New("下载更新包中途失败")
+	}
+	if written > maxExeSize {
+		return "", errors.New("更新包大小超出限制")
+	}
+	if err := tmp.Close(); err != nil {
+		return "", err
+	}
+	got := hex.EncodeToString(hasher.Sum(nil))
+	if !strings.EqualFold(got, expected) {
+		return "", errors.New("更新包校验失败（SHA-256 不一致），已放弃更新")
+	}
+	final := filepath.Join(destDir, filepath.Base(info.ExeName))
+	_ = os.Remove(final)
+	if err := os.Rename(tmpPath, final); err != nil {
+		return "", err
+	}
+	return final, nil
+}
+
+const applyScript = `param([int]$WaitPid, [string]$Source, [string]$Target)
+$deadline = (Get-Date).AddSeconds(60)
+while ((Get-Process -Id $WaitPid -ErrorAction SilentlyContinue) -and ((Get-Date) -lt $deadline)) {
+    Start-Sleep -Milliseconds 300
+}
+$done = $false
+for ($i = 0; $i -lt 30 -and -not $done; $i++) {
+    try {
+        Copy-Item -LiteralPath $Source -Destination $Target -Force -ErrorAction Stop
+        $done = $true
+    } catch {
+        Start-Sleep -Milliseconds 500
+    }
+}
+if ($done) {
+    Start-Process -FilePath $Target | Out-Null
+}
+Remove-Item -LiteralPath $Source -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
+`
+
+// WriteApplyScript writes the helper PowerShell script that waits for the
+// current process to exit, replaces the executable and relaunches it.
+func WriteApplyScript(path string) error {
+	return os.WriteFile(path, []byte(applyScript), 0o600)
+}
+
+// LaunchApplyScript starts the helper hidden and detaches from it.
+func LaunchApplyScript(scriptPath string, waitPID int, source, target string) error {
+	cmd := exec.Command(
+		"powershell.exe",
+		"-NoProfile",
+		"-NonInteractive",
+		"-ExecutionPolicy", "Bypass",
+		"-WindowStyle", "Hidden",
+		"-File", scriptPath,
+		"-WaitPid", strconv.Itoa(waitPID),
+		"-Source", source,
+		"-Target", target,
+	)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("启动更新脚本失败：%v", err)
+	}
+	return cmd.Process.Release()
+}

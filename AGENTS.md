@@ -1,0 +1,29 @@
+# 项目约定
+
+## 版本号与产物命名
+- 版本号规则：`-V<主版本>.<次版本>`，可继续加数字，如 V0.7、V0.8、V1.0、V2.0；文件名、压缩包、窗口标题、界面角标统一使用 V 前缀。
+- 当前版本定义在 `internal/app/app.go` 的 `Version`（不含 V，如 `"0.7"`）。
+- 发布产物固定为：
+  - `bin/AI-Client-Configurator-V<版本>.exe`
+  - `bin/AI-Client-Configurator-V<版本>-win64.zip`（内含 exe、README 及许可/免责/隐私文档）
+- 升版本步骤：
+  1. 修改 `internal/app/app.go` 的 `Version`；
+  2. 重新生成图标与版本资源：`cd tools/versionres && go run . -icon ../../build/windows/icon.ico -version V<版本> -out ../../rsrc_windows_amd64.syso`；
+  3. 构建：`go build -trimpath -buildvcs=false -tags desktop,production -ldflags "-H windowsgui -s -w" -o bin/AI-Client-Configurator-V<版本>.exe .`；
+  4. 删除旧版本的 bin 产物，重新打包带版本号的 zip；
+  5. 生成 `bin/SHA256SUMS.txt`（格式 `<sha256>  <文件名>`），在 Gitee 创建 tag 为 `V<版本>` 的发行版，上传 exe 与 `SHA256SUMS.txt`；
+  6. 启动 exe 做冒烟验证，并检查文件属性中的 FileVersion / ProductVersion。
+
+## 构建与运行注意
+- Wails 应用必须使用 `-tags desktop,production`，否则启动会弹 "Wails applications will not build without the correct build tags"。
+- `rsrc_windows_amd64.syso` 同时包含图标（资源组 ID 3，与 Wails 约定一致）和 Windows 文件属性版本信息，升版本时必须重新生成。
+- API Key 只在内存中使用、不落盘；仅 Base URL 与手动定位的客户端路径写入 `%APPDATA%\ai-client-configurator\config.json`。
+- 界面布局约束：1180x800 默认窗口、整页不出现滚动条，新增控件优先放进现有步骤框或弹层。
+- 自动更新源：Gitee Releases，仓库路径在 `internal/updater/config.go` 的 `RepoPath`（`owner/repo`）；接口 `GET https://gitee.com/api/v5/repos/<owner>/<repo>/releases/latest`，公开仓库匿名读取，无需也不应内嵌任何 Token。
+- 自动更新要求发行版同时附带 exe 与 `SHA256SUMS.txt`；缺少校验文件或程序目录不可写时回退到打开发行页手动下载。
+- 更新下载域名校验仅信任 `gitee.com` 及其子域名，且生产环境强制 HTTPS。
+
+## 开源发布前检查
+- 仓库文件与对外代码中不得出现其他项目名称、内部代号、个人目录/用户名、真实 API Key、Token、Cookie 或生产数据。
+- 本地 git 历史与 remote 中可能残留旧项目名/内部交接文档；对外发布必须使用干净历史（重新初始化或 orphan 分支的首个提交），不要把旧提交推送到公开仓库。
+- 发布前确认 `LICENSE`、`DISCLAIMER.md`、`PRIVACY.md`、`THIRD_PARTY_NOTICES.md` 已同步，且版本号、`internal/updater/config.go` 的 `RepoPath` 已更新为真实 Gitee 仓库地址。
