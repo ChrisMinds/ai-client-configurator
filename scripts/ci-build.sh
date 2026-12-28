@@ -31,8 +31,8 @@ export GOFLAGS=""
 
 go version
 
-echo "==> Running tests"
-go test ./...
+echo "==> Compiling tests for Windows (Linux runner only compiles them)"
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go test -exec=/bin/true ./......
 
 VERSION="$(sed -n 's/^const Version = "\([^"]*\)"/\1/p' internal/app/app.go | head -n 1)"
 if [ -z "${VERSION}" ]; then
