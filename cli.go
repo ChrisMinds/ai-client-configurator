@@ -9,7 +9,6 @@ import (
 	"os"
 	"strings"
 
-	"ai-client-configurator/internal/adapter"
 	"ai-client-configurator/internal/app"
 	"ai-client-configurator/internal/clients"
 	"ai-client-configurator/internal/settings"
@@ -33,7 +32,7 @@ func runCLI() bool {
 	modelID := fs.String("model", "", "Model ID")
 	commit := fs.Bool("commit", false, "自动点击「校验并添加模型」")
 	logDir := fs.String("log-dir", "", "自动化日志与证据目录")
-	baseURL := fs.String("base-url", "", "上游 OpenAI 兼容端点（例如 https://gateway.example.com/v1；留空使用已保存的设置）")
+	baseURL := fs.String("base-url", "", "上游 OpenAI 兼容端点（例如 https://gateway.example.com/v1）")
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -64,13 +63,7 @@ func runCLI() bool {
 	}
 
 	a := &app.App{Ctx: context.Background()}
-	saved := settings.Load()
-	clients.SetPathOverrides(saved.ClientPaths)
-	if saved.BaseURL != "" {
-		if endpoint, err := adapter.ParseEndpoint(saved.BaseURL); err == nil {
-			a.Endpoint = endpoint
-		}
-	}
+	clients.SetPathOverrides(settings.Load().ClientPaths)
 
 	resp := a.Configure([]app.ConfigureRequest{{
 		ClientID: *clientID,

@@ -64,12 +64,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   } catch (err) {
     // Older backends without Version keep the default tag.
   }
-  try {
-    currentEndpoint = (await App.CurrentEndpoint()) || '';
-  } catch (err) {
-    currentEndpoint = '';
-  }
-  document.getElementById('baseUrlInput').value = currentEndpoint;
+  // The upstream Base URL is intentionally not persisted; every launch starts empty.
+  currentEndpoint = '';
+  document.getElementById('baseUrlInput').value = '';
   await scan();
   checkUpdate(true);
 });

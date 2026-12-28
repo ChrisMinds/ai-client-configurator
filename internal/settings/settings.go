@@ -1,5 +1,6 @@
-// Package settings persists the one thing the configurator remembers between
-// launches: which upstream endpoint the user chose. API keys are never stored.
+// Package settings persists non-secret, machine-local information between
+// launches: manually located client executable paths. The upstream Base URL
+// and API keys are never stored.
 package settings
 
 import (
@@ -11,7 +12,6 @@ import (
 )
 
 type File struct {
-	BaseURL string `json:"base_url"`
 	// ClientPaths maps a client ID to a user-located executable path for
 	// installs outside the standard locations detected automatically.
 	ClientPaths map[string]string `json:"client_paths,omitempty"`

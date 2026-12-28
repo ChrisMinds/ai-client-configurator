@@ -1,6 +1,6 @@
 # AI 客户端配置器
 
-当前版本：V0.9
+当前版本：V0.9.1
 
 Windows 桌面工具（Go + Wails v2）：扫描本机已安装的 AI 编码客户端，把一个 OpenAI 兼容的第三方模型接口一键写入它们的配置。工具不绑定任何模型服务商，上游地址由使用者填写。
 
@@ -20,7 +20,7 @@ Windows 桌面工具（Go + Wails v2）：扫描本机已安装的 AI 编码客�
 
 ## 使用方式
 
-1. 填写上游 Base URL（`https://host` 或 `https://host/v1` 均可，工具会归一化；该地址会记住，下次启动自动填入）。
+1. 填写上游 Base URL（`https://host` 或 `https://host/v1` 均可，工具会归一化；该地址不会保存，下次启动默认为空）。
 2. 输入 API Key，验证并拉取可用模型；点击「选择模型」可多选，第一个勾选的作为默认模型。
 3. 勾选客户端，开始配置。
 
@@ -34,7 +34,7 @@ Windows 桌面工具（Go + Wails v2）：扫描本机已安装的 AI 编码客�
 
 ## 行为约定
 
-- API Key 只在本次运行内存中使用，不落盘、不持久化、不同步；只有上游 Base URL 会被记入 `%APPDATA%\ai-client-configurator\config.json`。
+- API Key 与上游 Base URL 都只在本次运行的内存中使用，不落盘、不持久化；本机仅保存手动定位的客户端路径（`%APPDATA%\ai-client-configurator\config.json`）。
 - 模型多选按客户端能力分流：WorkBuddy、Continue 一次写入全部所选模型（默认模型为第一个勾选的）；Codex CLI、Claude Code、Aider 的配置契约只保存一个模型，仅写入默认模型，其余模型需在客户端内切换，结果中会明确提示。
 - 客户端安装在非常规目录时：检测会额外读取注册表卸载项的 `DisplayIcon` / `UninstallString`、`App Paths`，以及正在运行进程的可执行文件路径；仍找不到的可点击卡片上的「定位程序」手动选择 exe（如 WorkBuddy 装在 `D:\Apps\WorkBuddy\WorkBuddy.exe`），路径会记入本机配置，下次启动自动复用。
 - 配置检查只读结构，不提取、不展示已有凭据。
@@ -46,7 +46,7 @@ Windows 桌面工具（Go + Wails v2）：扫描本机已安装的 AI 编码客�
 
 - 本工具不包含遥测、统计、崩溃上报或任何自动上传日志的功能。
 - API Key 只在内存中使用，不写入本工具的配置文件、日志或网络请求之外的任何位置；写入目标客户端配置后的保管方式由对应客户端决定。
-- 本机仅保存非秘密配置：上游 Base URL 与手动定位的客户端路径（`%APPDATA%\ai-client-configurator\config.json`）。
+- 本机仅保存手动定位的客户端路径（`%APPDATA%\ai-client-configurator\config.json`）；上游 Base URL 和 API Key 均不保存。
 - 网络请求只会发往：用户填写的上游 Base URL、自动更新检查的 `gitee.com`。
 - 详见 [PRIVACY.md](PRIVACY.md)。
 
@@ -63,7 +63,7 @@ Windows 桌面工具（Go + Wails v2）：扫描本机已安装的 AI 编码客�
 依赖：Go 1.26+（Windows）、WebView2 运行时。
 
 ```bash
-go build -trimpath -buildvcs=false -tags desktop,production -ldflags "-H windowsgui -s -w" -o bin/AI-Client-Configurator-V0.9.exe .
+go build -trimpath -buildvcs=false -tags desktop,production -ldflags "-H windowsgui -s -w" -o bin/AI-Client-Configurator-V0.9.1.exe .
 go test ./...
 ```
 

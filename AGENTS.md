@@ -17,7 +17,7 @@
 ## 构建与运行注意
 - Wails 应用必须使用 `-tags desktop,production`，否则启动会弹 "Wails applications will not build without the correct build tags"。
 - `rsrc_windows_amd64.syso` 同时包含图标（资源组 ID 3，与 Wails 约定一致）和 Windows 文件属性版本信息，升版本时必须重新生成。
-- API Key 只在内存中使用、不落盘；仅 Base URL 与手动定位的客户端路径写入 `%APPDATA%\ai-client-configurator\config.json`。
+- API Key 与上游 Base URL 只在内存中使用、不落盘；仅手动定位的客户端路径写入 `%APPDATA%\ai-client-configurator\config.json`。
 - 界面布局约束：1180x800 默认窗口、整页不出现滚动条，新增控件优先放进现有步骤框或弹层。
 - 自动更新源：Gitee Releases，仓库路径在 `internal/updater/config.go` 的 `RepoPath`（`owner/repo`）；接口 `GET https://gitee.com/api/v5/repos/<owner>/<repo>/releases/latest`，公开仓库匿名读取，无需也不应内嵌任何 Token。
 - 自动更新要求发行版同时附带 exe 与 `SHA256SUMS.txt`；缺少校验文件或程序目录不可写时回退到打开发行页手动下载。

@@ -27,7 +27,7 @@ import (
 
 // Version is the application version shown in the UI, window title and
 // Windows file properties.
-const Version = "0.9"
+const Version = "0.9.1"
 
 // App is the object Wails binds to the frontend. Endpoint is the
 // user-supplied OpenAI-compatible gateway; the tool ships without a default.
@@ -146,17 +146,14 @@ func (a *App) CurrentEndpoint() string {
 	return a.Endpoint.BaseV1
 }
 
-// SetEndpoint validates the base URL, makes it current and remembers it for
-// the next launch. Only the endpoint is persisted, never a key.
+// SetEndpoint validates the base URL and uses it for this session only.
+// The upstream address is never persisted, so each launch starts empty.
 func (a *App) SetEndpoint(baseURL string) (string, error) {
 	endpoint, err := adapter.ParseEndpoint(baseURL)
 	if err != nil {
 		return "", err
 	}
 	a.Endpoint = endpoint
-	saved := settings.Load()
-	saved.BaseURL = endpoint.BaseV1
-	_ = settings.Save(saved)
 	return endpoint.BaseV1, nil
 }
 
