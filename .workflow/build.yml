@@ -1,0 +1,28 @@
+version: '1.0'
+name: build
+displayName: 构建校验（main）
+triggers:
+  push:
+    branches:
+      precise:
+        - main
+stages:
+  - name: build
+    displayName: 构建与测试
+    strategy: naturally
+    trigger: auto
+    executor: []
+    steps:
+      - step: build@gcc
+        name: build_exe
+        displayName: 交叉编译 Windows exe
+        gccVersion: '10.3'
+        commands: |
+          bash scripts/ci-build.sh
+        artifacts:
+          - name: BUILD_ARTIFACT
+            path:
+              - ./bin
+        notify: []
+        strategy:
+          retry: '0'

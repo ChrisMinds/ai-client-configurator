@@ -1,0 +1,51 @@
+version: '1.0'
+name: release
+displayName: 发版构建（Tag V*）
+triggers:
+  push:
+    tags:
+      prefix:
+        - V
+stages:
+  - name: build
+    displayName: 构建与测试
+    strategy: naturally
+    trigger: auto
+    executor: []
+    steps:
+      - step: build@gcc
+        name: build_exe
+        displayName: 交叉编译 Windows exe
+        gccVersion: '10.3'
+        commands: |
+          bash scripts/ci-build.sh
+        artifacts:
+          - name: RELEASE_ARTIFACTS
+            path:
+              - ./bin
+        notify: []
+        strategy:
+          retry: '0'
+  - name: release
+    displayName: 发布发行版
+    strategy: naturally
+    trigger: auto
+    executor: []
+    steps:
+      - step: release@gitee
+        name: release_gitee
+        displayName: 创建 Gitee 发行版
+        releaseName: ${RELEASE_TAG}
+        description: bin/RELEASE_NOTES.md
+        tagName: ${RELEASE_TAG}
+        upstreamArtifact:
+          - RELEASE_ARTIFACTS
+        assertFiles:
+          - bin/AI-Client-Configurator-${RELEASE_TAG}.exe
+          - bin/SHA256SUMS.txt
+          - bin/AI-Client-Configurator-${RELEASE_TAG}-win64.zip
+        prerelease: false
+        allowUpdate: false
+        notify: []
+        strategy:
+          retry: '0'

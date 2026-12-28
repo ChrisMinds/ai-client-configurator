@@ -69,6 +69,8 @@ go test ./...
 
 产物为单文件 exe，无需安装。项目根目录的 `rsrc_windows_amd64.syso` 内嵌了任务栏与窗口图标（`build/windows/icon.ico`，资源组 ID 3，与 Wails 约定一致），重新生成后需随源码一起保留。
 
+云端构建使用 Gitee Go：`.workflow/build.yml` 在推送 `main` 时校验构建，`.workflow/release.yml` 在推送 `V*` tag 时由 `scripts/ci-build.sh` 交叉编译并自动发布 Gitee 发行版（exe、`SHA256SUMS.txt`、zip）。
+
 Qoder IDE 实验性 UI 自动化通过 CLI 入口触发（Key 走 stdin）；建议另编一个控制台版 exe 便于查看输出：
 
 ```bash
