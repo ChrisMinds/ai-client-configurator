@@ -218,6 +218,36 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .modal-foot { display: flex; align-items: center; gap: 8px; }
 .modal-foot .count { flex: 1 1 auto; min-width: 0; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+
+.meta-link.guide-link { font-weight: 650; }
+
+/* Guide modal */
+.guide-card { width: min(560px, 100%); }
+.guide-values { display: flex; flex-direction: column; gap: 6px; }
+.guide-value {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+  padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px;
+  background: #fbfcfe; font-size: 12px;
+}
+.guide-key { flex: 0 0 auto; color: var(--muted); }
+.guide-value code {
+  flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 12px; color: var(--ink);
+}
+.guide-value button { flex: 0 0 auto; padding: 3px 8px; font-size: 11.5px; }
+.guide-steps {
+  margin: 0; padding: 4px 4px 4px 24px; overflow: auto;
+  max-height: 42vh; display: flex; flex-direction: column; gap: 6px;
+  font-size: 12.5px; color: var(--ink); line-height: 1.55;
+}
+.guide-steps li { padding-left: 2px; }
+.guide-note {
+  margin: 0; padding: 8px 10px; border-radius: 8px;
+  background: #fff8ec; color: var(--warn); font-size: 12px; line-height: 1.5;
+}
+.guide-note.hidden { display: none; }
+
 /* Confirm & results */
 .preview { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.55; flex: 1 1 auto; }
 .actions { display: flex; gap: 8px; flex: 0 0 auto; }

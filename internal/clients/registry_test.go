@@ -243,6 +243,17 @@ func TestAdaptedClientsHaveVerifiedVersion(t *testing.T) {
 	}
 }
 
+func TestNonAutomaticClientsHaveGuide(t *testing.T) {
+	for _, c := range Registry() {
+		if c.Support == SupportAutomatic {
+			continue
+		}
+		require.NotEmpty(t, c.Guide, c.ID)
+		require.NotEmpty(t, c.GuideNote, c.ID)
+		require.NotEmpty(t, c.ManualDoc, c.ID)
+	}
+}
+
 func TestIconInstallDir(t *testing.T) {
 	require.Equal(t, `C:\Users\example\AppData\Local\Programs\Qoder`, iconInstallDir(`C:\Users\example\AppData\Local\Programs\Qoder\uninstallerIcon.ico`))
 	require.Equal(t, "", iconInstallDir(`"C:\Apps\WorkBuddy\WorkBuddy.exe",0`))

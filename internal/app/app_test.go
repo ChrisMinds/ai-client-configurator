@@ -191,3 +191,15 @@ func TestConfigureContinueWritesAllSelectedModels(t *testing.T) {
 	require.Contains(t, text, "model: model-b")
 	require.True(t, strings.Contains(text, "- chat"))
 }
+
+func TestAllowedExternalHost(t *testing.T) {
+	require.True(t, allowedExternalHost("gitee.com"))
+	require.True(t, allowedExternalHost("api.gitee.com"))
+	require.True(t, allowedExternalHost("docs.qoder.com"))
+	require.True(t, allowedExternalHost("docs.trae.ai"))
+	require.True(t, allowedExternalHost("docs.trae.cn"))
+	require.True(t, allowedExternalHost("DOCS.CONTINUE.DEV"))
+	require.False(t, allowedExternalHost("example.com"))
+	require.False(t, allowedExternalHost("evilgitee.com"))
+	require.False(t, allowedExternalHost("docs.qoder.com.evil.com"))
+}

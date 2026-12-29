@@ -51,6 +51,8 @@ type Client struct {
 	RequiresClose     bool         `json:"requires_close"`
 	SupportsBackup    bool         `json:"supports_backup"`
 	ManualDoc         string       `json:"manual_doc"`
+	Guide             []string     `json:"guide,omitempty"`
+	GuideNote         string       `json:"guide_note,omitempty"`
 	Reason            string       `json:"reason,omitempty"`
 }
 
@@ -163,7 +165,15 @@ func Registry() []Client {
 			Support:       SupportAssisted,
 			ConfigMode:    "official-wizard",
 			ManualDoc:     "https://docs.qoder.com/cli/custom-models",
-			Reason:        "实测 v1.2.7：官方 BYOK 需登录后通过 /model 的 Custom 向导添加（支持自定义 API URL），不手工写 settings.json",
+			Guide: []string{
+				"在终端运行 qoder 启动 Qoder CLI；首次使用需按提示登录 Qoder 账号（或执行 qodercli login）。",
+				"在交互界面输入 /model，切换到 Custom 标签，选择 [+] Add custom model...。",
+				"按向导选择 Provider 和模型类型；接入本工具的网关时选择 Custom API URL - Chat Completions / Responses。",
+				"API URL 填 {base_url}，API Key 粘贴你的 Key，模型填 {model_id}，显示名称可自定义。",
+				"确认后 CLI 会校验连通性并自动保存；之后在 /model 的 Custom 标签选择该模型即可使用。",
+			},
+			GuideNote: "Qoder CLI 的 BYOK 需要登录个人账号；官方不建议手工修改 settings.json，本工具不会写入其配置文件。",
+			Reason:    "实测 v1.2.7：官方 BYOK 需登录后通过 /model 的 Custom 向导添加（支持自定义 API URL），不手工写 settings.json",
 		},
 		{
 			ID:            "trae-ide",
@@ -175,7 +185,16 @@ func Registry() []Client {
 			Support:       SupportBlocked,
 			ConfigMode:    "manual",
 			ManualDoc:     "https://docs.trae.ai/ide/models",
-			Reason:        "实测 3.6.38（国际版）/ 3.4.46（CN）：设置 → 模型 → 添加模型 → Custom Model 支持自定义 API 格式、请求 URL、模型 ID 与 Key；配置由账号服务端同步，无公开本地配置文件契约，需手动添加",
+			Guide: []string{
+				"打开 Trae 后按 Ctrl+, 进入设置（也可从账号菜单进入设置），左侧选择「模型」。",
+				"点击「+ 添加模型」，选择「自定义模型」。",
+				"API 格式保持「OpenAI Chat Completions 格式」。",
+				"自定义请求地址填 {base_url}（不要以斜杠结尾，Trae 会自动补 /chat/completions）。",
+				"API 密钥粘贴你的 Key，模型 ID 填 {model_id}（可从下拉选择，或选「自定义」后手动输入）。",
+				"模型展示名称可填便于识别的名称，点击「添加模型」；连通性测试通过后自动保存并生效。",
+			},
+			GuideNote: "Trae 的自定义模型保存在账号服务端并同步，不写入本地配置文件；需在 Trae 界面完成添加，本工具只负责检测与步骤引导。",
+			Reason:    "实测 3.6.38（国际版）/ 3.4.46（CN）：设置 → 模型 → 添加模型 → Custom Model 支持自定义 API 格式、请求 URL、模型 ID 与 Key；配置由账号服务端同步，无公开本地配置文件契约，需手动添加",
 		},
 	}
 	return applyLocalVerifiedOverrides(list)

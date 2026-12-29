@@ -137,6 +137,36 @@
     </div>
   </div>
 
+  <div id="guideModal" class="modal hidden">
+    <div class="modal-card guide-card">
+      <div class="modal-head">
+        <div>
+          <h3 id="guideTitle">配置引导</h3>
+          <p id="guideSub"></p>
+        </div>
+        <button id="guideClose" class="ghost">关闭</button>
+      </div>
+      <div class="guide-values">
+        <div class="guide-value">
+          <span class="guide-key">Base URL</span>
+          <code id="guideBaseUrl"></code>
+          <button id="guideCopyBase" type="button" class="ghost">复制</button>
+        </div>
+        <div class="guide-value">
+          <span class="guide-key">模型 ID</span>
+          <code id="guideModel"></code>
+          <button id="guideCopyModel" type="button" class="ghost">复制</button>
+        </div>
+      </div>
+      <ol id="guideSteps" class="guide-steps"></ol>
+      <p id="guideNote" class="guide-note"></p>
+      <div class="modal-foot">
+        <span class="count"></span>
+        <button id="guideDoc" class="ghost hidden">打开官方说明</button>
+      </div>
+    </div>
+  </div>
+
   <div id="modelModal" class="modal hidden">
     <div class="modal-card">
       <div class="modal-head">

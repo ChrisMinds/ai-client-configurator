@@ -1,6 +1,6 @@
 # AI 客户端配置器
 
-当前版本：V0.9.5
+当前版本：V0.9.6
 
 Windows 桌面工具（Go + Wails v2）：扫描本机已安装的 AI 编码客户端，把一个 OpenAI 兼容的第三方模型接口一键写入它们的配置。工具不绑定任何模型服务商，上游地址由使用者填写。
 
@@ -42,7 +42,7 @@ Windows 桌面工具（Go + Wails v2）：扫描本机已安装的 AI 编码客�
 - 消除提示（推荐）：下载后先对压缩包右键 → 属性 → 勾选「解除锁定」→ 确定，再解压；若已解压，可对 exe 右键 → 属性 → 勾选「解除锁定」，或在 PowerShell 中执行：
 
 ```powershell
-Unblock-File -Path .\AI-Client-Configurator-V0.9.5.exe
+Unblock-File -Path .\AI-Client-Configurator-V0.9.6.exe
 ```
 
 每个新版本的 exe 哈希不同，升级后需要重新解除锁定。
@@ -50,10 +50,10 @@ Unblock-File -Path .\AI-Client-Configurator-V0.9.5.exe
 校验下载文件是否完整、未被篡改，可与发行版附件 `SHA256SUMS.txt` 对照：
 
 ```powershell
-Get-FileHash .\AI-Client-Configurator-V0.9.5.exe -Algorithm SHA256
+Get-FileHash .\AI-Client-Configurator-V0.9.6.exe -Algorithm SHA256
 ```
 
-输出哈希应与 `SHA256SUMS.txt` 中 `<sha256>  <文件名>` 的 `<sha256>` 一致（大小写不敏感），也可用 `certutil -hashfile .\AI-Client-Configurator-V0.9.5.exe SHA256`。
+输出哈希应与 `SHA256SUMS.txt` 中 `<sha256>  <文件名>` 的 `<sha256>` 一致（大小写不敏感），也可用 `certutil -hashfile .\AI-Client-Configurator-V0.9.6.exe SHA256`。
 
 ## 行为约定
 
@@ -64,6 +64,7 @@ Get-FileHash .\AI-Client-Configurator-V0.9.5.exe -Algorithm SHA256
 - 写入前按客户端备份（同目录 `<文件名>.aicc-backup-<时间戳>`，最多 3 份），原子替换；保留无关字段与已有第三方配置，目标键已指向其他端点时报错不覆盖。配置结果区域提供「备份回滚」入口，可按客户端列出本工具创建的备份并恢复（恢复前会再次备份当前配置），界面只显示成功/失败。
 - Codex CLI 0.95.0 及更新版本写入 `wire_api = "responses"`，0.94.0 及更早版本根据 `codex --version` 自动写入 `wire_api = "chat"`。
 - 可选输出上限：CLI 支持 `--max-output-tokens=N`（默认不写入，不影响普通用户输出长度）；Claude Code、Continue、Aider 会在指定时写入对应配置，Codex CLI 无该配置项。
+- B/C 级（需手动或辅助配置）客户端卡片提供「配置引导」入口：弹层展示分步操作说明，并自动带入当前 Base URL 与已选默认模型，支持一键复制；「说明」按钮通过系统浏览器打开官方文档。
 - 一个客户端失败不影响其他客户端的独立事务，逐项报告结果。
 - 完整设计文档见 [docs/ai-client-configurator-feasibility.md](docs/ai-client-configurator-feasibility.md)。
 
@@ -88,7 +89,7 @@ Get-FileHash .\AI-Client-Configurator-V0.9.5.exe -Algorithm SHA256
 依赖：Go 1.26+（Windows）、WebView2 运行时。
 
 ```bash
-go build -trimpath -buildvcs=false -tags desktop,production -ldflags "-H windowsgui -s -w" -o bin/AI-Client-Configurator-V0.9.5.exe .
+go build -trimpath -buildvcs=false -tags desktop,production -ldflags "-H windowsgui -s -w" -o bin/AI-Client-Configurator-V0.9.6.exe .
 go test ./...
 ```
 

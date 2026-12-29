@@ -15,6 +15,7 @@ let currentEndpoint = '';
 let modalState = null;
 let updateInfo = null;
 let manualUpdateURL = '';
+let guideClient = null;
 
 document.addEventListener('DOMContentLoaded', async () => {
   if (!App) {
@@ -50,9 +51,19 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('modelModal').onclick = (e) => {
     if (e.target.id === 'modelModal') closeModelPicker();
   };
+  document.getElementById('guideClose').onclick = closeGuideModal;
+  document.getElementById('guideDoc').onclick = () => {
+    if (guideClient && guideClient.manual_doc) openExternalURL(guideClient.manual_doc);
+  };
+  document.getElementById('guideCopyBase').onclick = () => copyGuideValue('guideBaseUrl', 'guideCopyBase');
+  document.getElementById('guideCopyModel').onclick = () => copyGuideValue('guideModel', 'guideCopyModel');
+  document.getElementById('guideModal').onclick = (e) => {
+    if (e.target.id === 'guideModal') closeGuideModal();
+  };
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (modalState) closeModelPicker();
+    if (!document.getElementById('guideModal').classList.contains('hidden')) closeGuideModal();
     if (!document.getElementById('backupModal').classList.contains('hidden')) closeBackupModal();
     if (!document.getElementById('updateModal').classList.contains('hidden')) closeUpdateModal();
   });
@@ -195,17 +206,111 @@ async function installUpdate() {
   }
 }
 
-async function openReleasePage() {
-  if (!manualUpdateURL) return;
+async function openExternalURL(target) {
+  if (!target) return;
   if (!App || !App.OpenURL) {
-    alert('当前版本不支持打开外部链接，请手动访问：' + manualUpdateURL);
+    alert('当前版本不支持打开外部链接，请手动访问：' + target);
     return;
   }
   try {
-    await App.OpenURL(manualUpdateURL);
+    await App.OpenURL(target);
   } catch (err) {
     alert('打开链接失败：' + errorText(err));
   }
+}
+
+async function openReleasePage() {
+  if (!manualUpdateURL) return;
+  await openExternalURL(manualUpdateURL);
+}
+
+function guideBaseURLValue() {
+  const raw = (document.getElementById('baseUrlInput').value || currentEndpoint || '').trim();
+  return raw.replace(/\/+$/, '');
+}
+
+function guideModelValue() {
+  return (sharedSelected && sharedSelected[0]) || '';
+}
+
+function guideText(text, base, model) {
+  return text
+    .replaceAll('{base_url}', base || 'https://你的网关地址/v1')
+    .replaceAll('{model_id}', model || '你的模型 ID');
+}
+
+function openGuideModal(client) {
+  if (!client) return;
+  guideClient = client;
+  const base = guideBaseURLValue();
+  const model = guideModelValue();
+  document.getElementById('guideTitle').textContent = client.display_name + ' 配置引导';
+  document.getElementById('guideSub').textContent = '按以下步骤在客户端界面中手动添加；当前 Base URL 与模型 ID 会自动带入。';
+  const baseEl = document.getElementById('guideBaseUrl');
+  baseEl.textContent = base || '（请先在步骤 2 填写 Base URL）';
+  baseEl.title = base;
+  const baseBtn = document.getElementById('guideCopyBase');
+  baseBtn.disabled = !base;
+  baseBtn.textContent = '复制';
+  const modelEl = document.getElementById('guideModel');
+  modelEl.textContent = model || '（请先在步骤 2 验证 Key 并选择模型）';
+  modelEl.title = model;
+  const modelBtn = document.getElementById('guideCopyModel');
+  modelBtn.disabled = !model;
+  modelBtn.textContent = '复制';
+  const steps = document.getElementById('guideSteps');
+  steps.innerHTML = '';
+  (client.guide || []).forEach((step) => {
+    const li = document.createElement('li');
+    li.textContent = guideText(step, base, model);
+    steps.appendChild(li);
+  });
+  const note = document.getElementById('guideNote');
+  note.textContent = client.guide_note || '';
+  note.classList.toggle('hidden', !client.guide_note);
+  const docBtn = document.getElementById('guideDoc');
+  if (client.manual_doc) {
+    docBtn.classList.remove('hidden');
+  } else {
+    docBtn.classList.add('hidden');
+  }
+  document.getElementById('guideModal').classList.remove('hidden');
+}
+
+function closeGuideModal() {
+  guideClient = null;
+  document.getElementById('guideModal').classList.add('hidden');
+}
+
+async function copyGuideValue(valueId, buttonId) {
+  const value = document.getElementById(valueId).textContent.trim();
+  const btn = document.getElementById(buttonId);
+  if (!value || value.startsWith('（')) return;
+  let ok = false;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(value);
+      ok = true;
+    }
+  } catch (err) {
+    ok = false;
+  }
+  if (!ok) {
+    const ta = document.createElement('textarea');
+    ta.value = value;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      ok = document.execCommand('copy');
+    } catch (err) {
+      ok = false;
+    }
+    ta.remove();
+  }
+  btn.textContent = ok ? '已复制' : '复制失败';
+  setTimeout(() => { btn.textContent = '复制'; }, 1500);
 }
 
 // ensureEndpoint validates the Base URL input through the backend, remembers
@@ -475,14 +580,29 @@ function renderClients() {
       };
       meta.appendChild(locate);
     }
+    if (item.installed && item.support !== 'A' && (c.guide || []).length) {
+      const guide = document.createElement('button');
+      guide.type = 'button';
+      guide.className = 'meta-link guide-link';
+      guide.textContent = '配置引导';
+      guide.title = '查看该客户端的手动配置步骤';
+      guide.onclick = (e) => {
+        e.stopPropagation();
+        openGuideModal(c);
+      };
+      meta.appendChild(guide);
+    }
     if (c.manual_doc) {
-      const a = document.createElement('a');
-      a.href = c.manual_doc;
-      a.textContent = '说明';
-      a.title = '查看官方说明';
-      a.target = '_blank';
-      a.onclick = (e) => e.stopPropagation();
-      meta.appendChild(a);
+      const doc = document.createElement('button');
+      doc.type = 'button';
+      doc.className = 'meta-link';
+      doc.textContent = '说明';
+      doc.title = '打开官方说明';
+      doc.onclick = (e) => {
+        e.stopPropagation();
+        openExternalURL(c.manual_doc);
+      };
+      meta.appendChild(doc);
     }
     card.appendChild(meta);
     if (writable && selected.has(c.id) && keyMode === 'independent') {

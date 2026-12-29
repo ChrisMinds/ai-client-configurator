@@ -27,7 +27,7 @@ import (
 
 // Version is the application version shown in the UI, window title and
 // Windows file properties.
-const Version = "0.9.5"
+const Version = "0.9.6"
 
 // App is the object Wails binds to the frontend. Endpoint is the
 // user-supplied OpenAI-compatible gateway; the tool ships without a default.
@@ -116,15 +116,33 @@ func (a *App) InstallUpdate() (InstallUpdateResult, error) {
 	return InstallUpdateResult{Started: true, Message: "更新包已校验，程序即将退出并重启完成更新"}, nil
 }
 
-// OpenURL opens a Gitee page in the default browser.
+var allowedDocHosts = map[string]bool{
+	"docs.qoder.com":        true,
+	"docs.trae.ai":          true,
+	"docs.trae.cn":          true,
+	"docs.continue.dev":     true,
+	"code.claude.com":       true,
+	"aider.chat":            true,
+	"developers.openai.com": true,
+}
+
+func allowedExternalHost(host string) bool {
+	host = strings.ToLower(host)
+	if host == "gitee.com" || strings.HasSuffix(host, ".gitee.com") {
+		return true
+	}
+	return allowedDocHosts[host]
+}
+
+// OpenURL opens a Gitee release or official documentation page in the
+// default browser.
 func (a *App) OpenURL(raw string) error {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Host == "" || !strings.EqualFold(u.Scheme, "https") {
 		return errors.New("只支持打开 HTTPS 链接")
 	}
-	host := strings.ToLower(u.Hostname())
-	if host != "gitee.com" && !strings.HasSuffix(host, ".gitee.com") {
-		return errors.New("只支持打开 Gitee 页面")
+	if !allowedExternalHost(u.Hostname()) {
+		return errors.New("只支持打开 Gitee 或官方文档页面")
 	}
 	wailsruntime.BrowserOpenURL(a.context(), u.String())
 	return nil
