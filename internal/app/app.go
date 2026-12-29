@@ -16,6 +16,7 @@ import (
 	"ai-client-configurator/internal/clients"
 	"ai-client-configurator/internal/codexconf"
 	"ai-client-configurator/internal/continueconf"
+	"ai-client-configurator/internal/filetx"
 	"ai-client-configurator/internal/qoderuia"
 	"ai-client-configurator/internal/settings"
 	"ai-client-configurator/internal/updater"
@@ -27,7 +28,7 @@ import (
 
 // Version is the application version shown in the UI, window title and
 // Windows file properties.
-const Version = "0.9.1"
+const Version = "0.9.3"
 
 // App is the object Wails binds to the frontend. Endpoint is the
 // user-supplied OpenAI-compatible gateway; the tool ships without a default.
@@ -229,6 +230,9 @@ type ConfigureRequest struct {
 	LogDir string `json:"log_dir,omitempty"`
 	// BaseURL overrides the current endpoint for this call only.
 	BaseURL string `json:"base_url,omitempty"`
+	// MaxOutputTokens optionally caps model output in clients that support it;
+	// zero leaves the client's own output limit untouched.
+	MaxOutputTokens int `json:"max_output_tokens,omitempty"`
 }
 
 type ConfigureResult struct {
@@ -242,6 +246,99 @@ type ConfigureResult struct {
 
 type ConfigureResponse struct {
 	Results []ConfigureResult `json:"results"`
+}
+
+// BackupItem is one tool-created config backup. Only the bare file name and
+// display time are sent to the UI; backup contents are never exposed.
+type BackupItem struct {
+	Name string `json:"name"`
+	Time string `json:"time"`
+	Size int64  `json:"size,omitempty"`
+}
+
+type ClientBackupGroup struct {
+	ClientID    string       `json:"client_id"`
+	DisplayName string       `json:"display_name"`
+	Backups     []BackupItem `json:"backups"`
+}
+
+// ListBackups returns clients that have rollback-capable config backups.
+func (a *App) ListBackups() ([]ClientBackupGroup, error) {
+	groups := make([]ClientBackupGroup, 0)
+	for _, client := range clients.Registry() {
+		if !client.SupportsBackup {
+			continue
+		}
+		path, err := clientConfigPath(client)
+		if err != nil {
+			continue
+		}
+		backups, err := filetx.ListBackups(path)
+		if err != nil || len(backups) == 0 {
+			continue
+		}
+		items := make([]BackupItem, 0, len(backups))
+		for _, backup := range backups {
+			items = append(items, BackupItem{
+				Name: backup.Name,
+				Time: backup.Created.Format("2006-01-02 15:04:05"),
+				Size: backup.Size,
+			})
+		}
+		groups = append(groups, ClientBackupGroup{
+			ClientID:    client.ID,
+			DisplayName: client.DisplayName,
+			Backups:     items,
+		})
+	}
+	return groups, nil
+}
+
+// RestoreBackup restores one config backup for a single client, backing up the
+// current config first so the restore can itself be undone.
+func (a *App) RestoreBackup(clientID, backupName string) error {
+	client, ok := findClient(clientID)
+	if !ok {
+		return errors.New("未知客户端")
+	}
+	if !client.SupportsBackup {
+		return errors.New("该客户端不支持恢复备份")
+	}
+	if client.RequiresClose && len(client.ExeNames) > 0 {
+		running, err := clients.ProcessRunning(client.ExeNames...)
+		if err != nil {
+			return errors.New("无法检查客户端运行状态")
+		}
+		if running {
+			return errors.New("客户端正在运行，请关闭后重试")
+		}
+	}
+	path, err := clientConfigPath(client)
+	if err != nil {
+		return err
+	}
+	_, err = filetx.Restore(path, backupName, 3)
+	return err
+}
+
+func clientConfigPath(client clients.Client) (string, error) {
+	dir := clients.ConfigDir(client)
+	if dir == "" {
+		return "", errors.New("无法确定配置目录")
+	}
+	switch client.ID {
+	case "workbuddy":
+		return filepath.Join(dir, "models.json"), nil
+	case "codex-cli":
+		return codexconf.ConfigPathFromDir(dir), nil
+	case "claude-code":
+		return claudeconf.ConfigPathFromDir(dir), nil
+	case "aider":
+		return aiderconf.ConfigPathFromDir(dir), nil
+	case "continue":
+		return continueconf.ConfigPathFromDir(dir), nil
+	}
+	return "", errors.New("该客户端不支持自动配置")
 }
 
 // Scan returns all registered clients and their current install/config state.
@@ -381,7 +478,14 @@ func (a *App) configureOne(req ConfigureRequest) ConfigureResult {
 		}
 	}
 	defaultModel := models[0]
-	spec := adapter.Spec{ModelID: defaultModel, DisplayName: client.DisplayName, APIKey: key, Endpoint: endpoint}
+	spec := adapter.Spec{
+		ModelID:       defaultModel,
+		DisplayName:   client.DisplayName,
+		APIKey:        key,
+		Endpoint:      endpoint,
+		ClientVersion: detection.Version,
+		MaxTokens:     req.MaxOutputTokens,
+	}
 	switch client.ID {
 	case "workbuddy":
 		specs := make([]workbuddy.ModelSpec, 0, len(models))

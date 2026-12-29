@@ -120,6 +120,63 @@ func TestValidateExecutable(t *testing.T) {
 	require.Error(t, ValidateExecutable(client, dir))
 }
 
+func TestDetectContinueViaCLIOrConfigDir(t *testing.T) {
+	home := t.TempDir()
+	binDir := t.TempDir()
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("PATH", binDir)
+
+	client := Client{
+		ID:            "continue-cli-test",
+		DisplayName:   "Continue Test",
+		Edition:       "ide-extension",
+		ExeNames:      []string{"continue.exe", "cn.exe"},
+		RegistryNames: []string{"NoSuchContinueRegistryXYZ"},
+		ConfigDirs:    []string{`%USERPROFILE%\.continue`},
+		Support:       SupportAutomatic,
+	}
+
+	// Neither CLI on PATH nor config dir: not installed.
+	d := Detect(client, testEndpoint(t))
+	require.False(t, d.Installed)
+
+	// Config directory alone (IDE extension form) counts as installed.
+	require.NoError(t, os.MkdirAll(filepath.Join(home, ".continue"), 0700))
+	d = Detect(client, testEndpoint(t))
+	require.True(t, d.Installed)
+	require.Contains(t, strings.Join(d.Reasons, " "), "发现配置目录")
+
+	// Fresh CLI install on PATH without a config directory is also installed.
+	home2 := t.TempDir()
+	t.Setenv("USERPROFILE", home2)
+	require.NoError(t, os.WriteFile(filepath.Join(binDir, "cn.cmd"), []byte("@echo off\r\n"), 0600))
+	d = Detect(client, testEndpoint(t))
+	require.True(t, d.Installed)
+	require.Equal(t, "cn.cmd", filepath.Base(d.ExePath))
+}
+
+func TestDetectCodexVersionFromBatchShim(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "dir with spaces")
+	require.NoError(t, os.MkdirAll(dir, 0700))
+	shim := filepath.Join(dir, "codex.cmd")
+	require.NoError(t, os.WriteFile(shim, []byte("@echo off\r\necho codex-cli 0.94.0\r\n"), 0600))
+	client := Client{
+		ID:            "codex-cli",
+		DisplayName:   "Codex CLI",
+		ExeNames:      []string{"codex.exe"},
+		RegistryNames: []string{"NoSuchCodexRegistryXYZ"},
+		ConfigDirs:    []string{`%USERPROFILE%\.codex`},
+		Support:       SupportAutomatic,
+		RequiresClose: false,
+	}
+	SetPathOverrides(map[string]string{"codex-cli": shim})
+	t.Cleanup(func() { SetPathOverrides(nil) })
+
+	d := Detect(client, testEndpoint(t))
+	require.True(t, d.Installed)
+	require.Equal(t, "0.94.0", d.Version)
+}
+
 func TestDetectUsesLocatedExecutableOverride(t *testing.T) {
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "WorkBuddy.exe")

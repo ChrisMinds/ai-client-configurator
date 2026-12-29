@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"go.yaml.in/yaml/v3"
 
@@ -159,6 +160,9 @@ func upsertModelEntries(root *yaml.Node, specs []adapter.Spec) (string, error) {
 			setScalar(target, "model", spec.ModelID)
 			setScalar(target, "apiBase", spec.Endpoint.BaseV1)
 			setScalar(target, "apiKey", spec.APIKey)
+			if spec.MaxTokens > 0 {
+				setMaxTokens(target, spec.MaxTokens)
+			}
 			updated = true
 			continue
 		}
@@ -187,7 +191,46 @@ func entryNode(spec adapter.Spec) *yaml.Node {
 	}
 	entry.Content = append(entry.Content,
 		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "roles"}, roles)
+	if spec.MaxTokens > 0 {
+		setMaxTokens(entry, spec.MaxTokens)
+	}
 	return entry
+}
+
+func setMaxTokens(entry *yaml.Node, maxTokens int) {
+	options := mappingValue(entry, "defaultCompletionOptions")
+	if options == nil || options.Kind != yaml.MappingNode {
+		options = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		for i := 0; i+1 < len(entry.Content); i += 2 {
+			if entry.Content[i].Value == "defaultCompletionOptions" {
+				entry.Content[i+1] = options
+				setIntScalar(options, "maxTokens", maxTokens)
+				return
+			}
+		}
+		entry.Content = append(entry.Content,
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "defaultCompletionOptions"},
+			options)
+	}
+	setIntScalar(options, "maxTokens", maxTokens)
+}
+
+func setIntScalar(root *yaml.Node, key string, value int) {
+	text := strconv.Itoa(value)
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value == key {
+			node := root.Content[i+1]
+			node.Value = text
+			node.Kind = yaml.ScalarNode
+			node.Tag = "!!int"
+			node.Style = 0
+			return
+		}
+	}
+	root.Content = append(root.Content,
+		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key},
+		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: text},
+	)
 }
 
 func mappingValue(root *yaml.Node, key string) *yaml.Node {

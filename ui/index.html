@@ -14,7 +14,7 @@
         <div class="brand-mark"><img src="icon.png" alt="" /></div>
         <div class="brand-text">
           <h1>AI 客户端配置器</h1>
-          <p>自动扫描本机客户端，把一个 OpenAI 兼容的第三方模型接口一键写入它们的配置。工具不保存 API Key。</p>
+          <p>自动检测并配置本机 AI 客户端，不保存 API Key。</p>
         </div>
       </div>
       <div class="brand-actions">
@@ -30,7 +30,7 @@
             <span class="step-no">1</span>
             <div class="step-title">
               <h2>选择客户端</h2>
-              <p>勾选需要写入配置的客户端</p>
+              <p>勾选需要配置的客户端</p>
             </div>
             <button id="rescan" class="ghost">重新扫描</button>
           </div>
@@ -42,7 +42,7 @@
             <span class="step-no">2</span>
             <div class="step-title">
               <h2>接入地址与 Key</h2>
-              <p>填写上游地址并验证 Key 拉取可用模型</p>
+              <p>填写地址与 Key</p>
             </div>
           </div>
           <div class="step-body">
@@ -72,7 +72,7 @@
             <span class="step-no">3</span>
             <div class="step-title">
               <h2>确认配置</h2>
-              <p>确认写入目标后执行</p>
+              <p>确认并执行</p>
             </div>
           </div>
           <div class="step-body">
@@ -89,8 +89,9 @@
             <span class="step-no">4</span>
             <div class="step-title">
               <h2>配置结果</h2>
-              <p>逐项显示写入状态与备份路径</p>
+              <p>查看结果</p>
             </div>
+            <button id="openBackups" class="ghost">备份回滚</button>
           </div>
           <div id="results" class="results"></div>
         </section>
@@ -113,6 +114,24 @@
         <span class="count"></span>
         <button id="updateManual" class="hidden">打开发行页</button>
         <button id="updateInstall" class="primary hidden">立即更新</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="backupModal" class="modal hidden">
+    <div class="modal-card backup-card">
+      <div class="modal-head">
+        <div>
+          <h3>备份与回滚</h3>
+          <p>选择备份恢复对应客户端配置</p>
+        </div>
+        <button id="backupClose" class="ghost">关闭</button>
+      </div>
+      <div id="backupBody" class="backup-body"></div>
+      <div id="backupStatus" class="update-status"></div>
+      <div class="modal-foot">
+        <span class="count"></span>
+        <button id="backupRefresh" class="ghost">刷新</button>
       </div>
     </div>
   </div>

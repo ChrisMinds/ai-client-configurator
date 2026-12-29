@@ -80,7 +80,9 @@ func Apply(dir string, spec adapter.Spec, maxBackups int) (ApplyResult, error) {
 		"name":     ProviderName,
 		"base_url": spec.Endpoint.BaseV1,
 		"env_key":  EnvVarName,
-		"wire_api": "chat",
+		// Codex 0.95.0+ only accepts the Responses API; older releases still
+		// use the legacy chat wire API.
+		"wire_api": WireAPIForVersion(spec.ClientVersion),
 	}
 	cfg["model_providers"] = providers
 	cfg["model"] = spec.ModelID

@@ -33,6 +33,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('loadModels').onclick = loadSharedModels;
   document.getElementById('configure').onclick = configure;
   document.getElementById('testModel').onclick = testSharedModel;
+  document.getElementById('openBackups').onclick = openBackupModal;
+  document.getElementById('backupClose').onclick = closeBackupModal;
+  document.getElementById('backupRefresh').onclick = loadBackups;
+  document.getElementById('backupModal').onclick = (e) => {
+    if (e.target.id === 'backupModal') closeBackupModal();
+  };
   document.getElementById('modalDone').onclick = confirmModelPicker;
   document.getElementById('modalClear').onclick = () => {
     if (!modalState) return;
@@ -47,6 +53,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (modalState) closeModelPicker();
+    if (!document.getElementById('backupModal').classList.contains('hidden')) closeBackupModal();
     if (!document.getElementById('updateModal').classList.contains('hidden')) closeUpdateModal();
   });
   document.querySelectorAll('input[name="keyMode"]').forEach((el) => {
@@ -220,12 +227,15 @@ async function ensureEndpoint() {
   input.value = normalized;
   if (normalized !== currentEndpoint) {
     currentEndpoint = normalized;
-    await scan();
+    await scan({ preserveSelection: true });
   }
   return normalized;
 }
 
-async function scan() {
+async function scan(options = {}) {
+  const preserveSelection = Boolean(options.preserveSelection);
+  const prevSelected = preserveSelection ? new Set(selected) : new Set();
+  const prevClientState = preserveSelection ? clientState : {};
   try {
     clients = await App.Scan();
   } catch (err) {
@@ -235,6 +245,19 @@ async function scan() {
   }
   selected = new Set();
   clientState = {};
+  if (preserveSelection) {
+    const writableIds = new Set(
+      clients
+        .filter((item) => item.support === 'A' && item.installed && item.status !== 'config_unreadable')
+        .map((item) => item.client.id)
+    );
+    prevSelected.forEach((id) => {
+      if (writableIds.has(id)) selected.add(id);
+    });
+    Object.keys(prevClientState).forEach((id) => {
+      if (writableIds.has(id)) clientState[id] = prevClientState[id];
+    });
+  }
   renderClients();
   updatePreview();
   renderResults([]);
@@ -546,7 +569,7 @@ function renderSharedModelPicker() {
 function updatePreview() {
   const preview = document.getElementById('preview');
   if (!selected.size) {
-    preview.textContent = '请先在左侧选择要配置的客户端。';
+    preview.textContent = '请先选择客户端。';
     return;
   }
   const ids = [...selected];
@@ -554,22 +577,21 @@ function updatePreview() {
   if (keyMode === 'shared') {
     const ms = sharedSelected;
     if (!ms.length) {
-      preview.textContent = `将配置到：${names.join('、')}。请先在步骤 2 验证 Key 并选择模型。`;
+      preview.textContent = `将配置：${names.join('、')}。请先选择模型。`;
       return;
     }
-    const sentences = [`将把模型 ${ms.join('、')} 配置到：${names.join('、')}。`];
+    const sentences = [`将配置：${names.join('、')}（${ms.join('、')}）。`];
     if (ms.length > 1) {
       const multi = ids.filter((id) => MULTI_MODEL_CLIENTS.has(id)).map(clientName);
       const single = ids.filter((id) => !MULTI_MODEL_CLIENTS.has(id)).map(clientName);
-      if (multi.length) sentences.push(`${multi.join('、')} 写入全部 ${ms.length} 个模型（默认 ${ms[0]}）。`);
-      if (single.length) sentences.push(`${single.join('、')} 仅写入默认模型 ${ms[0]}，其余需在客户端内切换。`);
+      if (multi.length) sentences.push(`${multi.join('、')}写入全部模型。`);
+      if (single.length) sentences.push(`${single.join('、')}仅写入默认模型 ${ms[0]}。`);
     }
-    sentences.push('同一个 Key 将写入以上所有客户端。');
     preview.textContent = sentences.join('');
   } else {
     const missing = ids.filter((id) => !(clientState[id] && clientState[id].selected.length));
     if (missing.length) {
-      preview.textContent = `已选择：${names.join('、')}。请为以下客户端验证 Key 并选择模型：${missing.map(clientName).join('、')}。`;
+      preview.textContent = `请为 ${missing.map(clientName).join('、')} 输入 Key 并选择模型。`;
       return;
     }
     const details = ids.map((id) => {
@@ -578,9 +600,7 @@ function updatePreview() {
       return `${clientName(id)}（${shown.join('、')}）`;
     });
     const trimmed = ids.some((id) => !MULTI_MODEL_CLIENTS.has(id) && clientState[id].selected.length > 1);
-    preview.textContent =
-      `将配置：${details.join('、')}。每个客户端使用独立输入的 Key。` +
-      (trimmed ? '单模型客户端仅写入第一个模型。' : '');
+    preview.textContent = `将配置：${details.join('、')}。` + (trimmed ? '单模型客户端仅写入第一个模型。' : '');
   }
 }
 
@@ -637,7 +657,7 @@ function renderResults(results) {
   if (!results.length) {
     const empty = document.createElement('div');
     empty.className = 'results-empty';
-    empty.textContent = '暂无配置结果。完成左侧步骤后点击「开始配置」，结果会逐项显示在这里。';
+    empty.textContent = '暂无结果';
     box.appendChild(empty);
     return;
   }
@@ -646,20 +666,101 @@ function renderResults(results) {
     div.className = 'result ' + (r.status === 'configured' ? 'ok' : r.status === 'failed' ? 'bad' : 'warn');
     const title = document.createElement('div');
     title.className = 'title';
-    title.textContent = `${r.display_name}：${r.status}`;
+    title.textContent = `${r.display_name}：${resultText(r.status)}`;
     div.appendChild(title);
-    if (r.reason) {
-      const reason = document.createElement('div');
-      reason.className = 'reason';
-      reason.textContent = r.reason;
-      div.appendChild(reason);
-    }
-    if (r.backup) {
-      const backup = document.createElement('div');
-      backup.className = 'reason';
-      backup.textContent = `备份：${r.backup}`;
-      div.appendChild(backup);
-    }
+    if (r.reason) div.title = r.reason;
     box.appendChild(div);
+  });
+}
+
+function resultText(status) {
+  if (status === 'configured') return '成功';
+  if (status === 'skipped') return '跳过';
+  if (status === 'pending') return '待确认';
+  return '失败';
+}
+
+function openBackupModal() {
+  document.getElementById('backupModal').classList.remove('hidden');
+  const status = document.getElementById('backupStatus');
+  status.textContent = '';
+  status.title = '';
+  status.className = 'update-status';
+  loadBackups();
+}
+
+function closeBackupModal() {
+  document.getElementById('backupModal').classList.add('hidden');
+}
+
+async function loadBackups() {
+  const body = document.getElementById('backupBody');
+  body.innerHTML = '';
+  if (!App || !App.ListBackups) {
+    const empty = document.createElement('div');
+    empty.className = 'backup-empty';
+    empty.textContent = '当前版本不支持备份回滚';
+    body.appendChild(empty);
+    return;
+  }
+  let groups;
+  try {
+    groups = await App.ListBackups();
+  } catch (err) {
+    const empty = document.createElement('div');
+    empty.className = 'backup-empty';
+    empty.textContent = '加载失败';
+    empty.title = errorText(err);
+    body.appendChild(empty);
+    return;
+  }
+  if (!groups || !groups.length) {
+    const empty = document.createElement('div');
+    empty.className = 'backup-empty';
+    empty.textContent = '暂无备份';
+    body.appendChild(empty);
+    return;
+  }
+  groups.forEach((group) => {
+    const section = document.createElement('div');
+    section.className = 'backup-group';
+    const head = document.createElement('div');
+    head.className = 'backup-client';
+    head.textContent = group.display_name;
+    section.appendChild(head);
+    (group.backups || []).forEach((item) => {
+      const row = document.createElement('div');
+      row.className = 'backup-row';
+      const time = document.createElement('span');
+      time.className = 'backup-time';
+      time.textContent = item.time;
+      time.title = item.name;
+      row.appendChild(time);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = '恢复';
+      btn.onclick = async () => {
+        btn.disabled = true;
+        const status = document.getElementById('backupStatus');
+        status.textContent = '';
+        status.title = '';
+        status.className = 'update-status';
+        try {
+          await App.RestoreBackup(group.client_id, item.name);
+          status.textContent = '成功';
+          status.title = '请重新打开对应客户端';
+          status.className = 'update-status ok';
+          await loadBackups();
+        } catch (err) {
+          status.textContent = '失败';
+          status.title = errorText(err);
+          status.className = 'update-status bad';
+          btn.disabled = false;
+        }
+      };
+      row.appendChild(btn);
+      section.appendChild(row);
+    });
+    body.appendChild(section);
   });
 }

@@ -134,7 +134,7 @@ func Registry() []Client {
 			ID:                "continue",
 			DisplayName:       "Continue",
 			Edition:           "ide-extension",
-			ExeNames:          nil,
+			ExeNames:          []string{"continue.exe", "cn.exe"},
 			RegistryNames:     []string{"Continue"},
 			ConfigDirs:        []string{`%USERPROFILE%\.continue`},
 			Support:           SupportAutomatic,
@@ -144,7 +144,7 @@ func Registry() []Client {
 			RequiresClose:     false,
 			SupportsBackup:    true,
 			ManualDoc:         "https://docs.continue.dev/customize/model-providers/top-level/openai",
-			Reason:            "写入 ~/.continue/config.yaml 并加 roles=[chat,edit,apply]；在 IDE 中重新加载 Continue 生效",
+			Reason:            "写入 ~/.continue/config.yaml 并加 roles=[chat,edit,apply]；支持 Continue CLI (cn) 或 IDE 扩展，重新加载 Continue 生效",
 		},
 		{
 			ID:            "qoder-ide",
@@ -247,6 +247,19 @@ func findExecutable(client Client) (string, string, bool) {
 	return "", "", false
 }
 
+// ConfigDir resolves the client's configuration directory, preferring an
+// existing directory from ConfigDirs and otherwise returning the default
+// (first) entry.
+func ConfigDir(client Client) string {
+	if dir := findConfigDir(client); dir != "" {
+		return dir
+	}
+	if len(client.ConfigDirs) > 0 {
+		return ExpandPath(client.ConfigDirs[0])
+	}
+	return ""
+}
+
 func findConfigDir(client Client) string {
 	for _, raw := range client.ConfigDirs {
 		dir := ExpandPath(raw)
@@ -259,24 +272,22 @@ func findConfigDir(client Client) string {
 
 func Detect(client Client, endpoint adapter.Endpoint) Detection {
 	out := Detection{Client: client, Status: StatusNotInstalled}
-	out.ConfigDir = findConfigDir(client)
-	if out.ConfigDir == "" && len(client.ConfigDirs) > 0 {
-		out.ConfigDir = ExpandPath(client.ConfigDirs[0])
-	}
+	out.ConfigDir = ConfigDir(client)
 	exe, _, found := findExecutable(client)
 	if found {
 		out.Installed = true
 		out.ExePath = exe
-		out.Version = probeVersion(exe)
+		out.Version = probeClientVersion(client.ID, exe)
 		out.Reasons = append(out.Reasons, fmt.Sprintf("发现可执行文件 %s", exe))
-	} else if len(client.ExeNames) == 0 {
+	} else if len(client.ExeNames) == 0 || client.Edition == "ide-extension" {
 		// Clients without their own binary (IDE extensions) count as installed
-		// when their config directory exists.
+		// when their config directory exists. Continue also ships a CLI (cn),
+		// so it may be either executable-based or extension-based.
 		if out.ConfigDir != "" && dirExists(out.ConfigDir) {
 			out.Installed = true
 			out.Reasons = append(out.Reasons, fmt.Sprintf("发现配置目录 %s", out.ConfigDir))
 		} else {
-			out.Reasons = append(out.Reasons, "未发现配置目录")
+			out.Reasons = append(out.Reasons, "未发现可执行文件或配置目录")
 			return out
 		}
 	} else {

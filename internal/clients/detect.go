@@ -7,6 +7,7 @@ import (
 
 	"golang.org/x/sys/windows/registry"
 
+	"ai-client-configurator/internal/codexconf"
 	"ai-client-configurator/internal/winversion"
 )
 
@@ -121,6 +122,19 @@ func matchesAny(value string, needles []string) bool {
 func probeVersion(exe string) string {
 	if version, err := winversion.FileVersion(exe); err == nil {
 		return version
+	}
+	return ""
+}
+
+// probeClientVersion uses the executable's file version first and falls back
+// to `--version` for CLI clients installed through shims without version
+// resources (Codex needs the version to choose its wire protocol).
+func probeClientVersion(clientID, exe string) string {
+	if version := probeVersion(exe); version != "" {
+		return version
+	}
+	if clientID == "codex-cli" {
+		return codexconf.ProbeVersion(exe)
 	}
 	return ""
 }

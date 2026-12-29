@@ -1,0 +1,178 @@
+package app
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"ai-client-configurator/internal/clients"
+)
+
+func mockModelsServer(t *testing.T, models ...string) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			http.NotFound(w, r)
+			return
+		}
+		items := make([]map[string]string, 0, len(models))
+		for _, id := range models {
+			items = append(items, map[string]string{"id": id, "object": "model"})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": items})
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func isolateAppConfig(t *testing.T) (string, string) {
+	t.Helper()
+	home := t.TempDir()
+	appData := t.TempDir()
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
+	t.Setenv("APPDATA", appData)
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	return home, appData
+}
+
+func fakeExecutable(t *testing.T, name string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	require.NoError(t, os.WriteFile(path, []byte("MZ"), 0600))
+	return path
+}
+
+func TestConfigureSingleModelContractClientsWriteDefaultOnly(t *testing.T) {
+	home, _ := isolateAppConfig(t)
+	server := mockModelsServer(t, "model-a", "model-b")
+	overrides := map[string]string{
+		"claude-code": fakeExecutable(t, "claude.exe"),
+		"aider":       fakeExecutable(t, "aider.exe"),
+	}
+	clients.SetPathOverrides(overrides)
+	t.Cleanup(func() { clients.SetPathOverrides(nil) })
+
+	a := &App{}
+	resp := a.Configure([]ConfigureRequest{
+		{
+			ClientID: "claude-code",
+			ModelIDs: []string{"model-a", "model-b"},
+			APIKey:   "sk-test",
+			BaseURL:  server.URL + "/v1",
+		},
+		{
+			ClientID: "aider",
+			ModelIDs: []string{"model-a", "model-b"},
+			APIKey:   "sk-test",
+			BaseURL:  server.URL + "/v1",
+		},
+	})
+	require.Len(t, resp.Results, 2)
+	for _, result := range resp.Results {
+		require.Equal(t, "configured", result.Status, result.ClientID+": "+result.Reason)
+		require.Contains(t, result.Reason, "仅写入默认模型 model-a")
+	}
+
+	claudeData, err := os.ReadFile(filepath.Join(home, ".claude", "settings.json"))
+	require.NoError(t, err)
+	require.Contains(t, string(claudeData), `"ANTHROPIC_MODEL": "model-a"`)
+	require.NotContains(t, string(claudeData), "model-b")
+
+	aiderData, err := os.ReadFile(filepath.Join(home, ".aider.conf.yml"))
+	require.NoError(t, err)
+	require.Contains(t, string(aiderData), "model: openai/model-a")
+	require.NotContains(t, string(aiderData), "model-b")
+}
+
+func TestConfigureContinueMaxOutputTokens(t *testing.T) {
+	home, _ := isolateAppConfig(t)
+	require.NoError(t, os.MkdirAll(filepath.Join(home, ".continue"), 0700))
+	server := mockModelsServer(t, "model-a")
+
+	a := &App{}
+	resp := a.Configure([]ConfigureRequest{{
+		ClientID:        "continue",
+		ModelID:         "model-a",
+		APIKey:          "sk-test",
+		BaseURL:         server.URL + "/v1",
+		MaxOutputTokens: 16,
+	}})
+	require.Equal(t, "configured", resp.Results[0].Status, resp.Results[0].Reason)
+	data, err := os.ReadFile(filepath.Join(home, ".continue", "config.yaml"))
+	require.NoError(t, err)
+	require.Contains(t, string(data), "maxTokens: 16")
+}
+
+func TestListBackupsAndRestoreBackup(t *testing.T) {
+	home, _ := isolateAppConfig(t)
+	require.NoError(t, os.MkdirAll(filepath.Join(home, ".continue"), 0700))
+	server := mockModelsServer(t, "model-a", "model-b")
+
+	a := &App{}
+	resp := a.Configure([]ConfigureRequest{
+		{ClientID: "continue", ModelID: "model-a", APIKey: "sk-test", BaseURL: server.URL + "/v1"},
+		{ClientID: "continue", ModelID: "model-b", APIKey: "sk-test", BaseURL: server.URL + "/v1"},
+	})
+	for _, result := range resp.Results {
+		require.Equal(t, "configured", result.Status, result.Reason)
+	}
+
+	groups, err := a.ListBackups()
+	require.NoError(t, err)
+	require.Len(t, groups, 1)
+	require.Equal(t, "continue", groups[0].ClientID)
+	require.Len(t, groups[0].Backups, 1)
+	backupName := groups[0].Backups[0].Name
+	require.NotEmpty(t, groups[0].Backups[0].Time)
+
+	configPath := filepath.Join(home, ".continue", "config.yaml")
+	before, err := os.ReadFile(configPath)
+	require.NoError(t, err)
+	require.Contains(t, string(before), "model: model-b")
+
+	require.NoError(t, a.RestoreBackup("continue", backupName))
+	restored, err := os.ReadFile(configPath)
+	require.NoError(t, err)
+	require.Contains(t, string(restored), "model: model-a")
+	require.NotContains(t, string(restored), "model-b")
+
+	groups, err = a.ListBackups()
+	require.NoError(t, err)
+	require.Len(t, groups[0].Backups, 2)
+
+	require.ErrorContains(t, a.RestoreBackup("continue", "../config.yaml"), "备份文件名无效")
+	require.ErrorContains(t, a.RestoreBackup("no-such-client", backupName), "未知客户端")
+}
+
+func TestConfigureContinueWritesAllSelectedModels(t *testing.T) {
+	home, _ := isolateAppConfig(t)
+	require.NoError(t, os.MkdirAll(filepath.Join(home, ".continue"), 0700))
+	server := mockModelsServer(t, "model-a", "model-b")
+
+	a := &App{}
+	resp := a.Configure([]ConfigureRequest{{
+		ClientID: "continue",
+		ModelIDs: []string{"model-a", "model-b"},
+		APIKey:   "sk-test",
+		BaseURL:  server.URL + "/v1",
+	}})
+	require.Len(t, resp.Results, 1)
+	result := resp.Results[0]
+	require.Equal(t, "configured", result.Status, result.Reason)
+	require.Contains(t, result.Reason, "已写入 2 个模型")
+	require.NotContains(t, result.Reason, "sk-test")
+
+	data, err := os.ReadFile(filepath.Join(home, ".continue", "config.yaml"))
+	require.NoError(t, err)
+	text := string(data)
+	require.Contains(t, text, "model: model-a")
+	require.Contains(t, text, "model: model-b")
+	require.True(t, strings.Contains(text, "- chat"))
+}

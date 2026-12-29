@@ -615,7 +615,8 @@ WorkBuddy 使用以下覆盖顺序：
 
 #### 8.9.1 Codex CLI
 
-- 契约：`~/.codex/config.toml`。写入顶层 `model = <模型ID>`、`model_provider = "aicc"`，以及 `[model_providers.aicc]` 的 `name = "AI Client Configurator"`、`base_url = "<BASE_URL>/v1"`、`env_key = "AICC_API_KEY"`、`wire_api = "chat"`。
+- 契约：`~/.codex/config.toml`。写入顶层 `model = <模型ID>`、`model_provider = "aicc"`，以及 `[model_providers.aicc]` 的 `name = "AI Client Configurator"`、`base_url = "<BASE_URL>/v1"`、`env_key = "AICC_API_KEY"`、`wire_api = "responses"`（Codex CLI 0.95.0 起移除 `chat/completions`，仅支持 Responses API）或 `wire_api = "chat"`（0.94.0 及更早版本）。
+- 版本兼容：通过 PATH/本地 shim 运行 `codex --version` 读取实际版本（`codex-cli 0.180.0`）；版本号 ≥ 0.95.0 写 `responses`，≤ 0.94.0 写 `chat`，无法识别版本时按当前主流协议写 `responses`。探测使用临时 `CODEX_HOME` 并隐藏子进程窗口，不在真实 `~/.codex` 遗留状态。
 - Key 不写入 config.toml：Codex 官方只支持通过 `env_key` 声明的环境变量读取密钥。工具把 Key 写入用户环境变量 `AICC_API_KEY`（`HKCU\Environment`，写后广播 `WM_SETTINGCHANGE`）；旧值若存在且不同，先备份到 `~/.codex/aicc-env-backup.txt`。必须重开终端才生效。
 - 冲突规则：已有顶层 `model_provider` 且不是 `aicc` 时报错“已设置默认 model_provider=<x>，未自动切换”。
 - 注释丢失：TOML 用 map 往返，已有注释不保留，依赖备份回滚。
@@ -640,10 +641,17 @@ WorkBuddy 使用以下覆盖顺序：
 - 契约：`~/.continue/config.yaml`（schema v1）。`models` 列表中新增或更新条目：`name = "AI Client <模型ID>"`、`provider = "openai"`、`model`、`apiBase = "<BASE_URL>/v1"`、`apiKey = <Key>`、`roles = [chat, edit, apply]`；没有 roles 的条目只在 UI 展示、不参与对话。
 - 文件不存在时创建含 `name/version/schema/models` 的骨架。
 - 合并规则：已有本工具条目按 `apiBase` 识别并原地更新；无关条目原样保留。
-- 无独立 exe：安装判定以 `~/.continue` 配置目录存在为准，不做进程检查。
-- 在 IDE 中重新加载 Continue 生效。
+- 安装判定：支持 Continue CLI（`cn.exe` / `continue.exe`，npm 安装的 `cn.cmd` shim 可经 PATH 命中）或 IDE 扩展形态；没有可执行文件时以 `~/.continue` 配置目录存在为准。
+- 在 IDE 中或 CLI 中重新加载 Continue 生效。
+- 可选输出上限：CLI 传入 `--max-output-tokens=N` 时，在模型条目写入 `defaultCompletionOptions.maxTokens = N`；默认不写入，避免限制真实用户输出长度。
 
-#### 8.9.5 运行中客户端的处理
+#### 8.9.5 可选输出上限与兼容性说明
+
+- `--max-output-tokens=N`（默认 0，不写入）用于受限验证或高级用户：Claude Code 写入环境变量 `CLAUDE_CODE_MAX_OUTPUT_TOKENS`，Continue 写入 `defaultCompletionOptions.maxTokens`，Aider 在配置目录写入托管的 `.aider.aicc.model.settings.yml` 并通过 `model-settings-file` 引用。默认不设置，不影响普通用户输出长度。
+- Codex CLI 当前版本未提供 max_tokens 配置项，不写入输出上限。
+- 旧版 Codex 兼容由版本判断覆盖；Claude Code、Aider、Continue 的配置契约不因输出上限选项而改变。
+
+#### 8.9.6 运行中客户端的处理
 
 - `RequiresClose` 标记控制运行中跳过：WorkBuddy、Codex CLI、Claude Code 为 true；Aider、Continue 为 false。
 - 配置成功后按客户端给出生效提示（WorkBuddy 重启、Codex 重开终端、Claude Code 重启、Continue 在 IDE 内重载）。
@@ -720,13 +728,12 @@ WorkBuddy 使用以下覆盖顺序：
 
 ### 9.5 恢复入口
 
-结果页或设置页提供“恢复上次备份”：
+界面步骤 4「配置结果」右上角提供「备份回滚」入口（弹层）：
 
-- 只列出本工具创建的备份时间和版本。
-- 恢复前再次备份当前文件。
-- 恢复后提示用户重新打开对应客户端。
-- 不显示备份中的 Key。
-- 批量配置中，恢复入口必须标明客户端和备份时间，只恢复该客户端。
+- 只列出本工具创建的备份时间和客户端，不展示备份内容与 Key。
+- 备份文件名必须匹配 `<配置文件名>.aicc-backup-<YYYYMMDD-HHMMSS>-<8位十六进制>`，拒绝路径穿越和无关文件。
+- 恢复前再次备份当前文件，再原子替换目标配置；只恢复所选客户端。
+- 恢复结果只显示“成功”或“失败”，失败原因放在悬停提示中；恢复后提示用户重新打开对应客户端。
 
 ## 10. API Key 安全
 

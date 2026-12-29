@@ -86,6 +86,11 @@ type Spec struct {
 	DisplayName string
 	APIKey      string
 	Endpoint    Endpoint
+	// ClientVersion is the detected executable version, when available.
+	ClientVersion string
+	// MaxTokens optionally caps model output when the client supports it;
+	// zero means leave the client's output limit unchanged.
+	MaxTokens int
 }
 
 // winEnvVar matches Windows-style %VAR% references. os.ExpandEnv only handles

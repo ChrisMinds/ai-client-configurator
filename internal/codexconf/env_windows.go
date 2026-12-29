@@ -39,7 +39,7 @@ func ApplyEnv(dir string, apiKey string) (backupPath string, changed bool, err e
 
 const (
 	wmSettingChange = 0x001A
-	hwndBroadcast   = ^uintptr(0)
+	hwndBroadcast   = 0xffff
 	smtoAbortIfHung = 0x0002
 )
 
@@ -49,5 +49,6 @@ func broadcastEnvChange() {
 		return
 	}
 	proc := windows.NewLazySystemDLL("user32.dll").NewProc("SendMessageTimeoutW")
-	_, _, _ = proc.Call(hwndBroadcast, wmSettingChange, 0, uintptr(unsafe.Pointer(lp)), smtoAbortIfHung, 1000)
+	var result uintptr
+	_, _, _ = proc.Call(hwndBroadcast, wmSettingChange, 0, uintptr(unsafe.Pointer(lp)), smtoAbortIfHung, 1000, uintptr(unsafe.Pointer(&result)))
 }

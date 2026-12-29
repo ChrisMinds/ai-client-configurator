@@ -64,7 +64,7 @@ func TestApplyCreatesAndUpdates(t *testing.T) {
 	provider := cfg["model_providers"].(map[string]any)[ProviderID].(map[string]any)
 	require.Equal(t, "https://gateway.example.com/v1", provider["base_url"])
 	require.Equal(t, "AICC_API_KEY", provider["env_key"])
-	require.Equal(t, "chat", provider["wire_api"])
+	require.Equal(t, "responses", provider["wire_api"])
 	require.NotContains(t, string(data), "sk-test")
 
 	res, err = Apply(dir, spec, 3)
@@ -86,6 +86,32 @@ model_provider = "openrouter"
 	require.ErrorContains(t, err, "model_provider=openrouter")
 	data, _ := os.ReadFile(path)
 	require.Contains(t, string(data), `model_provider = "openrouter"`)
+}
+
+func TestApplySelectsWireAPIByVersion(t *testing.T) {
+	cases := map[string]string{
+		"0.94.0":    "chat",
+		"0.95.0":    "responses",
+		"0.180.0":   "responses",
+		"":          "responses",
+	}
+	for version, want := range cases {
+		dir := t.TempDir()
+		spec := adapter.Spec{
+			ModelID:       "gpt-4o",
+			APIKey:        "sk-test",
+			Endpoint:      testEndpoint(t),
+			ClientVersion: version,
+		}
+		_, err := Apply(dir, spec, 3)
+		require.NoError(t, err)
+		var cfg map[string]any
+		data, err := os.ReadFile(filepath.Join(dir, "config.toml"))
+		require.NoError(t, err)
+		require.NoError(t, toml.Unmarshal(data, &cfg))
+		provider := cfg["model_providers"].(map[string]any)[ProviderID].(map[string]any)
+		require.Equal(t, want, provider["wire_api"], "version=%q", version)
+	}
 }
 
 func TestApplyPreservesUnrelatedKeys(t *testing.T) {

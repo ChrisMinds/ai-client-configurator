@@ -246,3 +246,29 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .update-body:empty { display: none; }
 .update-status { font-size: 12.5px; color: var(--muted); min-height: 18px; }
 .update-status:empty { display: none; }
+.update-status.ok { color: var(--ok); font-weight: 600; }
+.update-status.bad { color: var(--bad); font-weight: 600; }
+
+/* Backup & rollback modal */
+.backup-card { width: min(520px, 100%); }
+.backup-body {
+  min-height: 120px; max-height: 52vh; overflow: auto;
+  display: flex; flex-direction: column; gap: 10px;
+}
+.backup-empty {
+  flex: 1 1 auto; display: flex; align-items: center; justify-content: center;
+  border: 1px dashed var(--line); border-radius: 10px; color: var(--muted);
+  font-size: 12.5px; padding: 20px;
+}
+.backup-group { border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: #fbfcfe; }
+.backup-client {
+  padding: 7px 10px; font-weight: 650; font-size: 12.5px;
+  background: #f5f8fd; border-bottom: 1px solid var(--line);
+}
+.backup-row {
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 10px; border-top: 1px solid var(--line);
+}
+.backup-row:first-of-type { border-top: 0; }
+.backup-time { flex: 1 1 auto; min-width: 0; color: var(--muted); font-size: 12.5px; }
+.backup-row button { flex: 0 0 auto; padding: 4px 10px; font-size: 12px; }

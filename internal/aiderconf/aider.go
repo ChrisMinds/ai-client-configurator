@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"go.yaml.in/yaml/v3"
 
@@ -17,7 +18,15 @@ const (
 	// Aider requires the openai/ prefix for third-party OpenAI-compatible
 	// endpoints; without it the model name goes to the wrong client class.
 	ModelPrefix = "openai/"
+
+	managedSettingsFile = ".aider.aicc.model.settings.yml"
+	managedSettingsKey  = "model-settings-file"
 )
+
+type extraParamsSetting struct {
+	Name        string         `yaml:"name"`
+	ExtraParams map[string]int `yaml:"extra_params"`
+}
 
 func ConfigPathFromDir(dir string) string {
 	return filepath.Join(dir, ".aider.conf.yml")
@@ -70,12 +79,35 @@ func Apply(dir string, spec adapter.Spec, maxBackups int) (ApplyResult, error) {
 	}
 	hadOwn := spec.Endpoint.MatchesURL(getScalar(root, "openai-api-base"))
 
+	var settingsPath string
+	if spec.MaxTokens > 0 {
+		settingsPath = filepath.Join(dir, managedSettingsFile)
+		if current := getScalar(root, managedSettingsKey); current != "" && !samePath(current, settingsPath) {
+			return ApplyResult{}, fmt.Errorf("已设置 %s=%s，未覆盖", managedSettingsKey, current)
+		}
+	}
+
 	setScalar(root, "model", ModelPrefix+spec.ModelID)
 	setScalar(root, "openai-api-base", spec.Endpoint.BaseV1)
 	setScalar(root, "openai-api-key", spec.APIKey)
+	if spec.MaxTokens > 0 {
+		setScalar(root, managedSettingsKey, settingsPath)
+	}
 
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return ApplyResult{}, err
+	}
+	if spec.MaxTokens > 0 {
+		settingsData, err := yaml.Marshal([]extraParamsSetting{{
+			Name:        "aider/extra_params",
+			ExtraParams: map[string]int{"max_tokens": spec.MaxTokens},
+		}})
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		if err := filetx.AtomicWrite(settingsPath, settingsData, 0600); err != nil {
+			return ApplyResult{}, err
+		}
 	}
 	backup, err := filetx.Backup(path, maxBackups)
 	if err != nil {
@@ -158,4 +190,8 @@ func setScalar(root *yaml.Node, key, value string) {
 		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key},
 		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: value},
 	)
+}
+
+func samePath(a, b string) bool {
+	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
 }

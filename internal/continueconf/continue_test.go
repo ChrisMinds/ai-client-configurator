@@ -45,6 +45,45 @@ func TestApplyCreatesSkeletonWithRoles(t *testing.T) {
 	require.Contains(t, text, "- edit")
 	require.Contains(t, text, "- apply")
 	require.Contains(t, text, "apiKey: sk-test")
+	require.NotContains(t, text, "defaultCompletionOptions")
+}
+
+func TestApplyWritesMaxTokensOption(t *testing.T) {
+	dir := t.TempDir()
+	spec := adapter.Spec{ModelID: "claude-sonnet-4-5", APIKey: "sk-test", Endpoint: testEndpoint(t), MaxTokens: 16}
+	_, err := Apply(dir, spec, 3)
+	require.NoError(t, err)
+	data, err := os.ReadFile(filepath.Join(dir, "config.yaml"))
+	require.NoError(t, err)
+	require.Contains(t, string(data), "defaultCompletionOptions:")
+	require.Contains(t, string(data), "maxTokens: 16")
+
+	// Updating an existing entry preserves other completion options.
+	existing := `name: My Config
+version: 0.0.1
+schema: v1
+models:
+  - name: AI Client claude-sonnet-4-5
+    provider: openai
+    model: claude-sonnet-4-5
+    apiBase: https://gateway.example.com/v1
+    apiKey: sk-old
+    roles: [chat]
+    defaultCompletionOptions:
+      contextLength: 128000
+      temperature: 0.2
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(existing), 0600))
+	_, err = Apply(dir, spec, 3)
+	require.NoError(t, err)
+	data, err = os.ReadFile(filepath.Join(dir, "config.yaml"))
+	require.NoError(t, err)
+	var cfg map[string]any
+	require.NoError(t, yaml.Unmarshal(data, &cfg))
+	entry := cfg["models"].([]any)[0].(map[string]any)
+	options := entry["defaultCompletionOptions"].(map[string]any)
+	require.Equal(t, 16, options["maxTokens"])
+	require.Equal(t, 128000, options["contextLength"])
 }
 
 func TestInspectRecognizesConfiguredEndpoint(t *testing.T) {

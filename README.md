@@ -1,6 +1,6 @@
 # AI 客户端配置器
 
-当前版本：V0.9.1
+当前版本：V0.9.3
 
 Windows 桌面工具（Go + Wails v2）：扫描本机已安装的 AI 编码客户端，把一个 OpenAI 兼容的第三方模型接口一键写入它们的配置。工具不绑定任何模型服务商，上游地址由使用者填写。
 
@@ -12,7 +12,7 @@ Windows 桌面工具（Go + Wails v2）：扫描本机已安装的 AI 编码客�
 | Codex CLI | A 自动 | `~/.codex/config.toml` + 用户环境变量 `AICC_API_KEY` |
 | Claude Code | A 自动 | `~/.claude/settings.json` env 块 |
 | Aider | A 自动 | `~/.aider.conf.yml`（`openai/` 前缀三键） |
-| Continue | A 自动 | `~/.continue/config.yaml`（roles=[chat,edit,apply]） |
+| Continue | A 自动 | `~/.continue/config.yaml`（roles=[chat,edit,apply]；支持 CLI `cn` 与 IDE 扩展） |
 | Qoder CLI | B 辅助 | 引导走官方 `/model` 向导 |
 | Qoder IDE | B 实验 | 国际版 UI 自动化（CLI 入口）；CN 版回退手动 |
 | Trae IDE | C 手动 | 检测与官方文档链接（含 CN 版） |
@@ -38,7 +38,9 @@ Windows 桌面工具（Go + Wails v2）：扫描本机已安装的 AI 编码客�
 - 模型多选按客户端能力分流：WorkBuddy、Continue 一次写入全部所选模型（默认模型为第一个勾选的）；Codex CLI、Claude Code、Aider 的配置契约只保存一个模型，仅写入默认模型，其余模型需在客户端内切换，结果中会明确提示。
 - 客户端安装在非常规目录时：检测会额外读取注册表卸载项的 `DisplayIcon` / `UninstallString`、`App Paths`，以及正在运行进程的可执行文件路径；仍找不到的可点击卡片上的「定位程序」手动选择 exe（如 WorkBuddy 装在 `D:\Apps\WorkBuddy\WorkBuddy.exe`），路径会记入本机配置，下次启动自动复用。
 - 配置检查只读结构，不提取、不展示已有凭据。
-- 写入前按客户端备份（同目录 `<文件名>.aicc-backup-<时间戳>`，最多 3 份），原子替换；保留无关字段与已有第三方配置，目标键已指向其他端点时报错不覆盖。
+- 写入前按客户端备份（同目录 `<文件名>.aicc-backup-<时间戳>`，最多 3 份），原子替换；保留无关字段与已有第三方配置，目标键已指向其他端点时报错不覆盖。配置结果区域提供「备份回滚」入口，可按客户端列出本工具创建的备份并恢复（恢复前会再次备份当前配置），界面只显示成功/失败。
+- Codex CLI 0.95.0 及更新版本写入 `wire_api = "responses"`，0.94.0 及更早版本根据 `codex --version` 自动写入 `wire_api = "chat"`。
+- 可选输出上限：CLI 支持 `--max-output-tokens=N`（默认不写入，不影响普通用户输出长度）；Claude Code、Continue、Aider 会在指定时写入对应配置，Codex CLI 无该配置项。
 - 一个客户端失败不影响其他客户端的独立事务，逐项报告结果。
 - 完整设计文档见 [docs/ai-client-configurator-feasibility.md](docs/ai-client-configurator-feasibility.md)。
 
@@ -63,7 +65,7 @@ Windows 桌面工具（Go + Wails v2）：扫描本机已安装的 AI 编码客�
 依赖：Go 1.26+（Windows）、WebView2 运行时。
 
 ```bash
-go build -trimpath -buildvcs=false -tags desktop,production -ldflags "-H windowsgui -s -w" -o bin/AI-Client-Configurator-V0.9.1.exe .
+go build -trimpath -buildvcs=false -tags desktop,production -ldflags "-H windowsgui -s -w" -o bin/AI-Client-Configurator-V0.9.3.exe .
 go test ./...
 ```
 
@@ -75,7 +77,7 @@ Qoder IDE 实验性 UI 自动化通过 CLI 入口触发（Key 走 stdin）；建
 
 ```bash
 go build -o bin/ai-client-configurator-cli.exe .
-printf '%s\n' "$KEY" | bin/ai-client-configurator-cli.exe --cli-configure=qoder-ide --model=<model-id> --base-url=https://gateway.example.com/v1 [--commit]
+printf '%s\n' "$KEY" | bin/ai-client-configurator-cli.exe --cli-configure=qoder-ide --model=<model-id> --base-url=https://gateway.example.com/v1 [--commit] [--max-output-tokens=N]
 ```
 
 `--base-url` 可省略，此时使用界面中最近保存的地址。

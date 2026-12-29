@@ -69,6 +69,16 @@ func TestApplyRefusesOtherBaseURL(t *testing.T) {
 	require.Contains(t, string(data), "https://api.example.com")
 }
 
+func TestApplyWritesMaxTokensOption(t *testing.T) {
+	dir := t.TempDir()
+	spec := adapter.Spec{ModelID: "claude-sonnet-4-5", APIKey: "sk-test", Endpoint: testEndpoint(t), MaxTokens: 16}
+	_, err := Apply(dir, spec, 3)
+	require.NoError(t, err)
+	data, err := os.ReadFile(filepath.Join(dir, "settings.json"))
+	require.NoError(t, err)
+	require.Contains(t, string(data), `"CLAUDE_CODE_MAX_OUTPUT_TOKENS": "16"`)
+}
+
 func TestApplyPreservesUnrelatedFields(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "settings.json")

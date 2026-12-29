@@ -34,8 +34,13 @@ func runCLI() bool {
 	commit := fs.Bool("commit", false, "自动点击「校验并添加模型」")
 	logDir := fs.String("log-dir", "", "自动化日志与证据目录")
 	baseURL := fs.String("base-url", "", "上游 OpenAI 兼容端点（例如 https://gateway.example.com/v1；留空使用已保存的设置）")
+	maxOutputTokens := fs.Int("max-output-tokens", 0, "可选：设置客户端最大输出 token 数（0 表示不写入）")
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	if *maxOutputTokens < 0 {
+		fmt.Fprintln(os.Stderr, "--max-output-tokens 不能为负数")
 		os.Exit(1)
 	}
 	if strings.TrimSpace(*clientID) == "" {
@@ -73,12 +78,13 @@ func runCLI() bool {
 	}
 
 	resp := a.Configure([]app.ConfigureRequest{{
-		ClientID: *clientID,
-		ModelID:  *modelID,
-		APIKey:   key,
-		Commit:   *commit,
-		LogDir:   *logDir,
-		BaseURL:  *baseURL,
+		ClientID:        *clientID,
+		ModelID:         *modelID,
+		APIKey:          key,
+		Commit:          *commit,
+		LogDir:          *logDir,
+		BaseURL:         *baseURL,
+		MaxOutputTokens: *maxOutputTokens,
 	}})
 
 	enc := json.NewEncoder(os.Stdout)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"ai-client-configurator/internal/adapter"
 	"ai-client-configurator/internal/filetx"
@@ -17,6 +18,7 @@ const (
 	BaseURLKey   = "ANTHROPIC_BASE_URL"
 	AuthTokenKey = "ANTHROPIC_AUTH_TOKEN"
 	ModelKey     = "ANTHROPIC_MODEL"
+	MaxTokensKey = "CLAUDE_CODE_MAX_OUTPUT_TOKENS"
 )
 
 func ConfigPathFromDir(dir string) string {
@@ -77,6 +79,9 @@ func Apply(dir string, spec adapter.Spec, maxBackups int) (ApplyResult, error) {
 	env[BaseURLKey] = spec.Endpoint.Origin
 	env[AuthTokenKey] = spec.APIKey
 	env[ModelKey] = spec.ModelID
+	if spec.MaxTokens > 0 {
+		env[MaxTokensKey] = strconv.Itoa(spec.MaxTokens)
+	}
 	settings["env"] = env
 
 	if err := os.MkdirAll(dir, 0700); err != nil {
