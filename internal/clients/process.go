@@ -63,10 +63,103 @@ func processStems(names []string) []string {
 	return stems
 }
 
+// ClientRunning reports whether a specific client is running. Claude Desktop
+// and Claude Code share the claude.exe image name, so those two are separated
+// by executable path: MSIX Claude Desktop runs from WindowsApps\Claude_*, while
+// the Claude Code CLI lives outside WindowsApps.
+func ClientRunning(client Client) (bool, error) {
+	switch client.ID {
+	case "claude-desktop":
+		override := pathOverride(client.ID)
+		exactOverride := ""
+		if override != "" && !strings.EqualFold(filepath.Base(override), "claude-desktop.exe") {
+			exactOverride = filepath.Clean(override)
+		}
+		return processRunningWhere(
+			func(exeName string) bool { return strings.EqualFold(exeName, "claude.exe") },
+			func(_, imagePath string) bool {
+				if exactOverride != "" {
+					return strings.EqualFold(filepath.Clean(imagePath), exactOverride)
+				}
+				return isClaudeDesktopImagePath(imagePath)
+			},
+		)
+	case "claude-code":
+		stems := processStems(client.ExeNames)
+		nameMatch := func(exeName string) bool { return processNameMatches(exeName, stems) }
+		if override := pathOverride(client.ID); override != "" && strings.EqualFold(filepath.Ext(override), ".exe") {
+			exact := filepath.Clean(override)
+			return processRunningWhere(nameMatch, func(_, imagePath string) bool {
+				return strings.EqualFold(filepath.Clean(imagePath), exact)
+			})
+		}
+		return processRunningWhere(nameMatch, func(_, imagePath string) bool {
+			return !isClaudeDesktopImagePath(imagePath)
+		})
+	default:
+		return ProcessRunning(client.ExeNames...)
+	}
+}
+
+func processRunningWhere(nameMatch func(exeName string) bool, match func(exeName, imagePath string) bool) (bool, error) {
+	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return false, err
+	}
+	defer windows.CloseHandle(snapshot)
+
+	var entry windows.ProcessEntry32
+	entry.Size = uint32(unsafe.Sizeof(entry))
+	if err := windows.Process32First(snapshot, &entry); err != nil {
+		return false, err
+	}
+	for {
+		exe := windows.UTF16ToString(entry.ExeFile[:])
+		if nameMatch(exe) {
+			image := processImagePath(entry.ProcessID)
+			if match(exe, image) {
+				return true, nil
+			}
+		}
+		if err := windows.Process32Next(snapshot, &entry); err != nil {
+			if err == syscall.ERROR_NO_MORE_FILES {
+				return false, nil
+			}
+			return false, err
+		}
+	}
+}
+
+func isClaudeDesktopImagePath(path string) bool {
+	normalized := strings.ToLower(filepath.ToSlash(strings.TrimSpace(path)))
+	return strings.Contains(normalized, "/windowsapps/claude_") && strings.HasSuffix(normalized, "/claude.exe")
+}
+
+func runningClaudeDesktopExecutable() string {
+	var found string
+	_, _ = processRunningWhere(
+		func(exeName string) bool { return strings.EqualFold(exeName, "claude.exe") },
+		func(_, imagePath string) bool {
+			if isClaudeDesktopImagePath(imagePath) {
+				found = imagePath
+				return true
+			}
+			return false
+		},
+	)
+	return found
+}
+
 // runningExecutableDir resolves the directory of a running process that
 // belongs to the client, so installs outside standard locations can still be
 // found while the app is open.
 func runningExecutableDir(client Client) string {
+	if client.ID == "claude-desktop" {
+		if path := runningClaudeDesktopExecutable(); path != "" {
+			return filepath.Dir(path)
+		}
+		return ""
+	}
 	stems := processStems(client.ExeNames)
 	if len(stems) == 0 {
 		return ""

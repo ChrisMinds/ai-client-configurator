@@ -3,7 +3,7 @@
 const App = (window.go && (window.go.app?.App || window.go.main?.App)) || null;
 // Clients whose config contract holds a list of models; every other writable
 // client only receives the default (first selected) model.
-const MULTI_MODEL_CLIENTS = new Set(['workbuddy', 'continue']);
+const MULTI_MODEL_CLIENTS = new Set(['workbuddy', 'continue', 'claude-desktop']);
 let clients = [];
 let selected = new Set();
 let keyMode = 'shared';

@@ -192,6 +192,79 @@ func TestConfigureContinueWritesAllSelectedModels(t *testing.T) {
 	require.True(t, strings.Contains(text, "- chat"))
 }
 
+func TestConfigureClaudeDesktopWritesThirdPartyInferenceConfig(t *testing.T) {
+	_, _ = isolateAppConfig(t)
+	localAppData := os.Getenv("LOCALAPPDATA")
+	server := mockModelsServer(t, "claude-opus-5-6", "claude-opus-5-5")
+	clients.SetPathOverrides(map[string]string{
+		"claude-desktop": fakeExecutable(t, "Claude.exe"),
+	})
+	t.Cleanup(func() { clients.SetPathOverrides(nil) })
+
+	a := &App{}
+	resp := a.Configure([]ConfigureRequest{{
+		ClientID: "claude-desktop",
+		ModelIDs: []string{"claude-opus-5-6", "claude-opus-5-5"},
+		APIKey:   "sk-test",
+		BaseURL:  server.URL + "/v1",
+	}})
+	require.Len(t, resp.Results, 1)
+	result := resp.Results[0]
+	require.Equal(t, "configured", result.Status, result.Reason)
+	require.Contains(t, result.Reason, "2 个模型")
+	require.NotContains(t, result.Reason, "sk-test")
+
+	libDir := filepath.Join(localAppData, "Claude-3p", "configLibrary")
+	metaData, err := os.ReadFile(filepath.Join(libDir, "_meta.json"))
+	require.NoError(t, err)
+	var meta map[string]any
+	require.NoError(t, json.Unmarshal(metaData, &meta))
+	appliedID, _ := meta["appliedId"].(string)
+	require.NotEmpty(t, appliedID)
+	cfgPath := filepath.Join(libDir, appliedID+".json")
+	cfgData, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	text := string(cfgData)
+	require.Contains(t, text, `"inferenceProvider": "gateway"`)
+	require.Contains(t, text, `"inferenceGatewayBaseUrl": "`+server.URL+`"`)
+	require.Contains(t, text, `"claude-opus-5-6"`)
+	require.Contains(t, text, `"claude-opus-5-5"`)
+
+	// A second run updates in place and creates a backup that can be restored.
+	resp = a.Configure([]ConfigureRequest{{
+		ClientID: "claude-desktop",
+		ModelIDs: []string{"claude-opus-5-6"},
+		APIKey:   "sk-test",
+		BaseURL:  server.URL + "/v1",
+	}})
+	require.Equal(t, "configured", resp.Results[0].Status, resp.Results[0].Reason)
+	require.Equal(t, "updated", resp.Results[0].Action)
+	require.NotEmpty(t, resp.Results[0].Backup)
+
+	groups, err := a.ListBackups()
+	require.NoError(t, err)
+	var desktopGroupFound bool
+	var backupName string
+	for _, group := range groups {
+		if group.ClientID != "claude-desktop" {
+			continue
+		}
+		desktopGroupFound = true
+		require.Equal(t, cfgPath, group.ConfigPath)
+		require.NotEmpty(t, group.Backups)
+		backupName = group.Backups[0].Name
+	}
+	require.True(t, desktopGroupFound)
+
+	restored, err := a.RestoreBackup("claude-desktop", backupName)
+	require.NoError(t, err)
+	require.Equal(t, backupName, restored.RestoredFrom)
+	require.Contains(t, restored.Message, "Claude Desktop")
+	afterRestore, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	require.Contains(t, string(afterRestore), `"claude-opus-5-5"`)
+}
+
 func TestAllowedExternalHost(t *testing.T) {
 	require.True(t, allowedExternalHost("gitee.com"))
 	require.True(t, allowedExternalHost("api.gitee.com"))
@@ -199,6 +272,7 @@ func TestAllowedExternalHost(t *testing.T) {
 	require.True(t, allowedExternalHost("docs.trae.ai"))
 	require.True(t, allowedExternalHost("docs.trae.cn"))
 	require.True(t, allowedExternalHost("DOCS.CONTINUE.DEV"))
+	require.True(t, allowedExternalHost("claude.com"))
 	require.False(t, allowedExternalHost("example.com"))
 	require.False(t, allowedExternalHost("evilgitee.com"))
 	require.False(t, allowedExternalHost("docs.qoder.com.evil.com"))

@@ -13,6 +13,7 @@ import (
 	"ai-client-configurator/internal/adapter"
 	"ai-client-configurator/internal/aiderconf"
 	"ai-client-configurator/internal/claudeconf"
+	"ai-client-configurator/internal/claudedesktopconf"
 	"ai-client-configurator/internal/clients"
 	"ai-client-configurator/internal/codexconf"
 	"ai-client-configurator/internal/continueconf"
@@ -28,7 +29,7 @@ import (
 
 // Version is the application version shown in the UI, window title and
 // Windows file properties.
-const Version = "0.9.7"
+const Version = "0.9.8"
 
 // App is the object Wails binds to the frontend. Endpoint is the
 // user-supplied OpenAI-compatible gateway; the tool ships without a default.
@@ -123,6 +124,7 @@ var allowedDocHosts = map[string]bool{
 	"docs.trae.cn":          true,
 	"docs.continue.dev":     true,
 	"code.claude.com":       true,
+	"claude.com":            true,
 	"aider.chat":            true,
 	"developers.openai.com": true,
 }
@@ -217,18 +219,18 @@ func (a *App) LocateClient(clientID string) (string, error) {
 }
 
 type ClientStatus struct {
-	Client       clients.Client        `json:"client"`
-	Installed    bool                  `json:"installed"`
-	Version      string                `json:"version,omitempty"`
-	VersionMatch adapter.VersionMatch  `json:"version_match,omitempty"`
-	ExePath      string                `json:"exe_path,omitempty"`
-	ConfigDir    string                `json:"config_dir,omitempty"`
-	Status       clients.InstallStatus `json:"status"`
-	Running      bool                  `json:"running"`
-	Support      clients.SupportLevel  `json:"support"`
-	Reasons           []string             `json:"reasons"`
-	Writable          bool                 `json:"writable"`
-	UIAutomationReady bool                 `json:"ui_automation_ready,omitempty"`
+	Client            clients.Client        `json:"client"`
+	Installed         bool                  `json:"installed"`
+	Version           string                `json:"version,omitempty"`
+	VersionMatch      adapter.VersionMatch  `json:"version_match,omitempty"`
+	ExePath           string                `json:"exe_path,omitempty"`
+	ConfigDir         string                `json:"config_dir,omitempty"`
+	Status            clients.InstallStatus `json:"status"`
+	Running           bool                  `json:"running"`
+	Support           clients.SupportLevel  `json:"support"`
+	Reasons           []string              `json:"reasons"`
+	Writable          bool                  `json:"writable"`
+	UIAutomationReady bool                  `json:"ui_automation_ready,omitempty"`
 }
 
 type ModelsResult struct {
@@ -313,7 +315,7 @@ func (a *App) ListBackups() ([]ClientBackupGroup, error) {
 		}
 		running := false
 		if client.RequiresClose && len(client.ExeNames) > 0 {
-			if r, err := clients.ProcessRunning(client.ExeNames...); err == nil {
+			if r, err := clients.ClientRunning(client); err == nil {
 				running = r
 			}
 		}
@@ -349,7 +351,7 @@ func (a *App) RestoreBackup(clientID, backupName string) (RestoreBackupResult, e
 		return RestoreBackupResult{}, errors.New("该客户端不支持恢复备份")
 	}
 	if client.RequiresClose && len(client.ExeNames) > 0 {
-		running, err := clients.ProcessRunning(client.ExeNames...)
+		running, err := clients.ClientRunning(client)
 		if err != nil {
 			return RestoreBackupResult{}, errors.New("无法检查客户端运行状态")
 		}
@@ -389,6 +391,8 @@ func clientConfigPath(client clients.Client) (string, error) {
 		return codexconf.ConfigPathFromDir(dir), nil
 	case "claude-code":
 		return claudeconf.ConfigPathFromDir(dir), nil
+	case "claude-desktop":
+		return claudedesktopconf.AppliedConfigPath(dir), nil
 	case "aider":
 		return aiderconf.ConfigPathFromDir(dir), nil
 	case "continue":
@@ -594,6 +598,22 @@ func (a *App) configureOne(req ConfigureRequest) ConfigureResult {
 		base.Action = applied.Action
 		base.Backup = applied.Backup
 		base.Reason = "已写入 settings.json；重启 Claude Code 生效" + singleModelNote(models)
+	case "claude-desktop":
+		specs := make([]adapter.Spec, 0, len(models))
+		for _, modelID := range models {
+			sp := spec
+			sp.ModelID = modelID
+			specs = append(specs, sp)
+		}
+		applied, err := claudedesktopconf.ApplyMany(detection.ConfigDir, specs, 3)
+		if err != nil {
+			base.Status = "failed"
+			base.Reason = err.Error()
+			return base
+		}
+		base.Action = applied.Action
+		base.Backup = applied.Backup
+		base.Reason = fmt.Sprintf("已写入第三方推理配置（%d 个模型：%s）；重新打开 Claude Desktop 后生效", len(models), strings.Join(models, "、"))
 	case "aider":
 		applied, err := aiderconf.Apply(detection.ConfigDir, spec, 3)
 		if err != nil {

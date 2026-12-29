@@ -10,6 +10,7 @@ import (
 	"ai-client-configurator/internal/adapter"
 	"ai-client-configurator/internal/aiderconf"
 	"ai-client-configurator/internal/claudeconf"
+	"ai-client-configurator/internal/claudedesktopconf"
 	"ai-client-configurator/internal/codexconf"
 	"ai-client-configurator/internal/continueconf"
 	"ai-client-configurator/internal/jsonx"
@@ -120,6 +121,23 @@ func Registry() []Client {
 			SupportsBackup:    true,
 			ManualDoc:         "https://code.claude.com/docs/en/settings",
 			Reason:            "写入 ~/.claude/settings.json 的 env 块（ANTHROPIC_BASE_URL/ANTHROPIC_AUTH_TOKEN/ANTHROPIC_MODEL）",
+		},
+		{
+			ID:                "claude-desktop",
+			DisplayName:       "Claude Desktop",
+			Edition:           "desktop",
+			VerifiedVersion:   "20.3155.2",
+			ExeNames:          []string{"claude-desktop.exe", "Claude.exe"},
+			RegistryNames:     []string{"Claude Desktop"},
+			ConfigDirs:        []string{`%LOCALAPPDATA%\Claude-3p\configLibrary`},
+			Support:           SupportAutomatic,
+			ConfigMode:        "file",
+			AutoAddModel:      true,
+			AutoSelectDefault: true,
+			RequiresClose:     true,
+			SupportsBackup:    true,
+			ManualDoc:         "https://claude.com/docs/third-party/claude-desktop/overview",
+			Reason:            "写入 %LOCALAPPDATA%\\Claude-3p\\configLibrary 的第三方推理配置（gateway + inferenceModels）；需关闭 Claude 后写入，重启生效",
 		},
 		{
 			ID:                "aider",
@@ -242,6 +260,11 @@ func findExecutable(client Client) (string, string, bool) {
 	// are reachable through PATH (including .cmd shims). The persisted PATH
 	// is searched too: GUI apps launched before a PATH change keep the stale
 	// environment and would otherwise miss newly installed CLIs.
+	// Claude Desktop is an MSIX app; its shared claude.exe name must never be
+	// looked up on PATH (that is the Claude Code CLI).
+	if client.ID == "claude-desktop" {
+		return "", "", false
+	}
 	dirs := pathSearchDirs()
 	for _, name := range client.ExeNames {
 		stem := strings.TrimSuffix(name, filepath.Ext(name))
@@ -316,7 +339,7 @@ func Detect(client Client, endpoint adapter.Endpoint) Detection {
 		out.Reasons = append(out.Reasons, client.Reason)
 	}
 	if len(client.ExeNames) > 0 {
-		running, err := ProcessRunning(client.ExeNames...)
+		running, err := ClientRunning(client)
 		if err != nil {
 			out.Reasons = append(out.Reasons, "无法读取进程列表")
 		} else if running {
@@ -343,6 +366,9 @@ func inspectConfig(client Client, configDir string, endpoint adapter.Endpoint) (
 		return res.Status, res.Reason
 	case "claude-code":
 		res := claudeconf.Inspect(claudeconf.ConfigPathFromDir(configDir), endpoint)
+		return res.Status, res.Reason
+	case "claude-desktop":
+		res := claudedesktopconf.Inspect(configDir, endpoint)
 		return res.Status, res.Reason
 	case "aider":
 		res := aiderconf.Inspect(aiderconf.ConfigPathFromDir(configDir), endpoint)

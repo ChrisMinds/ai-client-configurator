@@ -1,6 +1,6 @@
 # AI 客户端配置器
 
-当前版本：V0.9.7
+当前版本：V0.9.8
 
 Windows 桌面工具（Go + Wails v2）：扫描本机已安装的 AI 编码客户端，把一个 OpenAI 兼容的第三方模型接口一键写入它们的配置。工具不绑定任何模型服务商，上游地址由使用者填写。
 
@@ -11,6 +11,7 @@ Windows 桌面工具（Go + Wails v2）：扫描本机已安装的 AI 编码客�
 | WorkBuddy | A 自动 | 5.13.2 | `~/.workbuddy/models.json` |
 | Codex CLI | A 自动 | 0.180.0 | `~/.codex/config.toml` + 用户环境变量 `AICC_API_KEY` |
 | Claude Code | A 自动 | 2.1.358 | `~/.claude/settings.json` env 块 |
+| Claude Desktop | A 自动 | 20.3155.2 | `%LOCALAPPDATA%\Claude-3p\configLibrary\`（第三方推理 gateway + inferenceModels） |
 | Aider | A 自动 | 0.86.2 | `~/.aider.conf.yml`（`openai/` 前缀三键） |
 | Continue | A 自动 | 1.5.47 | `~/.continue/config.yaml`（roles=[chat,edit,apply]；支持 CLI `cn` 与 IDE 扩展） |
 | Qoder CLI | B 辅助 | 未记录 | 引导走官方 `/model` 的 Custom 向导（支持自定义 API URL） |
@@ -19,6 +20,8 @@ Windows 桌面工具（Go + Wails v2）：扫描本机已安装的 AI 编码客�
 「已验证版本」是适配器做过真机验收的基线版本，定义在 `internal/clients/registry.go` 的 `VerifiedVersion`。用户安装版本与基线不一致时，界面会显示黄色「版本未验证」徽标（悬停可看当前版本与基线）并在检测原因中说明，但 A 级文件适配器仍按基线契约尝试写入。客户端新版本适配完成后更新 `VerifiedVersion` 与上表即可。
 
 说明：Qoder 桌面端（Qoder IDE）不支持自定义第三方模型，已从支持列表移除；Trae SOLO 已更名 TraeWork 并合并入全新的 TRAE（即 Trae IDE 条目），不再单独列出。Qoder CLI 实测 1.2.7，BYOK 需登录后走 `/model` 的 Custom 向导，保留 B 级文字引导。Trae IDE 实测 3.6.38（国际版）与 3.4.46（CN），对这两个版本开放 B 级页面自动化：工具带 `--remote-debugging-port` 启动 Trae，通过 CDP 在「设置 → 模型」添加或更新自定义模型「AI 客户端配置器 · 模型 ID」并完成连通性测试，完成后自动关闭 Trae；未登记版本自动回退到手动配置引导。定制的模型条目保存在 Trae 账号服务端，不写入本地配置文件。
+
+Claude Desktop 通过官方第三方推理模式接入：写入 `%LOCALAPPDATA%\Claude-3p\configLibrary\` 的本地配置（`inferenceProvider=gateway`、裸 origin 网关地址、`x-api-key` 静态 Key 与所选模型列表 `inferenceModels`，首个模型为默认），写入前需关闭 Claude，重启后生效；应用首次以第三方模式启动时会把 Key 用 Windows DPAPI 加密保存。之后可在登录或账号入口切回 claude.ai 官方模式。若已有其他推理提供方或其他网关地址的配置则不覆盖。
 
 ## 使用方式
 
@@ -42,7 +45,7 @@ Windows 桌面工具（Go + Wails v2）：扫描本机已安装的 AI 编码客�
 - 消除提示（推荐）：下载后先对压缩包右键 → 属性 → 勾选「解除锁定」→ 确定，再解压；若已解压，可对 exe 右键 → 属性 → 勾选「解除锁定」，或在 PowerShell 中执行：
 
 ```powershell
-Unblock-File -Path .\AI-Client-Configurator-V0.9.7.exe
+Unblock-File -Path .\AI-Client-Configurator-V0.9.8.exe
 ```
 
 每个新版本的 exe 哈希不同，升级后需要重新解除锁定。
@@ -50,20 +53,20 @@ Unblock-File -Path .\AI-Client-Configurator-V0.9.7.exe
 校验下载文件是否完整、未被篡改，可与发行版附件 `SHA256SUMS.txt` 对照：
 
 ```powershell
-Get-FileHash .\AI-Client-Configurator-V0.9.7.exe -Algorithm SHA256
+Get-FileHash .\AI-Client-Configurator-V0.9.8.exe -Algorithm SHA256
 ```
 
-输出哈希应与 `SHA256SUMS.txt` 中 `<sha256>  <文件名>` 的 `<sha256>` 一致（大小写不敏感），也可用 `certutil -hashfile .\AI-Client-Configurator-V0.9.7.exe SHA256`。
+输出哈希应与 `SHA256SUMS.txt` 中 `<sha256>  <文件名>` 的 `<sha256>` 一致（大小写不敏感），也可用 `certutil -hashfile .\AI-Client-Configurator-V0.9.8.exe SHA256`。
 
 ## 行为约定
 
 - API Key 只在本次运行内存中使用，不落盘、不持久化、不同步；只有上游 Base URL 会被记入 `%APPDATA%\ai-client-configurator\config.json`。
-- 模型多选按客户端能力分流：WorkBuddy、Continue 一次写入全部所选模型（默认模型为第一个勾选的）；Codex CLI、Claude Code、Aider 的配置契约只保存一个模型，仅写入默认模型，其余模型需在客户端内切换，结果中会明确提示。
+- 模型多选按客户端能力分流：WorkBuddy、Continue、Claude Desktop 一次写入全部所选模型（默认模型为第一个勾选的）；Codex CLI、Claude Code、Aider 的配置契约只保存一个模型，仅写入默认模型，其余模型需在客户端内切换，结果中会明确提示。
 - 客户端安装在非常规目录时：检测会额外读取注册表卸载项的 `DisplayIcon` / `UninstallString`、`App Paths`，以及正在运行进程的可执行文件路径；仍找不到的可点击卡片上的「定位程序」手动选择 exe（如 WorkBuddy 装在 `D:\Apps\WorkBuddy\WorkBuddy.exe`），路径会记入本机配置，下次启动自动复用。
 - 配置检查只读结构，不提取、不展示已有凭据。
 - 写入前按客户端备份（同目录 `<文件名>.aicc-backup-<时间戳>`，最多 3 份），原子替换；保留无关字段与已有第三方配置，目标键已指向其他端点时报错不覆盖。配置结果区域提供「备份回滚」入口，可按客户端列出本工具创建的备份并恢复（恢复前会再次备份当前配置），界面只显示成功/失败。
 - Codex CLI 0.95.0 及更新版本写入 `wire_api = "responses"`，0.94.0 及更早版本根据 `codex --version` 自动写入 `wire_api = "chat"`。
-- 可选输出上限：CLI 支持 `--max-output-tokens=N`（默认不写入，不影响普通用户输出长度）；Claude Code、Continue、Aider 会在指定时写入对应配置，Codex CLI 无该配置项。
+- 可选输出上限：CLI 支持 `--max-output-tokens=N`（默认不写入，不影响普通用户输出长度）；Claude Code、Continue、Aider 会在指定时写入对应配置，Codex CLI、Claude Desktop 无该配置项。
 - B/C 级（需手动或辅助配置）客户端卡片提供「配置引导」入口：弹层展示分步操作说明，并自动带入当前 Base URL 与已选默认模型，支持一键复制；「说明」按钮通过系统浏览器打开官方文档。
 - Trae IDE 页面自动化只对 `internal/pageauto/recipes/trae-ide.yaml` 中 `versions` 精确登记的版本运行，配置前需关闭 Trae；配方按步骤拆分，新版本界面未变时只要把版本 `extends` 到共享基配方，局部变化时用 `overrides` 只覆盖变化的步骤；未登记版本自动回退手动引导。
 - 一个客户端失败不影响其他客户端的独立事务，逐项报告结果。
@@ -79,7 +82,7 @@ Get-FileHash .\AI-Client-Configurator-V0.9.7.exe -Algorithm SHA256
 
 ## 免责声明
 
-本软件是第三方开源工具，与 WorkBuddy、Codex CLI、Claude Code、Aider、Continue、Qoder、Trae 等客户端的官方厂商无任何关联，也未获得其授权或认可；相关名称与商标归各自权利人所有。本软件按“现状”提供，不提供任何明示或默示担保，使用风险由使用者自行承担。请在使用前阅读 [DISCLAIMER.md](DISCLAIMER.md)。
+本软件是第三方开源工具，与 WorkBuddy、Codex CLI、Claude Code、Claude Desktop、Aider、Continue、Qoder、Trae 等客户端的官方厂商无任何关联，也未获得其授权或认可；相关名称与商标归各自权利人所有。本软件按“现状”提供，不提供任何明示或默示担保，使用风险由使用者自行承担。请在使用前阅读 [DISCLAIMER.md](DISCLAIMER.md)。
 
 ## 许可证
 
@@ -90,7 +93,7 @@ Get-FileHash .\AI-Client-Configurator-V0.9.7.exe -Algorithm SHA256
 依赖：Go 1.26+（Windows）、WebView2 运行时。
 
 ```bash
-go build -trimpath -buildvcs=false -tags desktop,production -ldflags "-H windowsgui -s -w" -o bin/AI-Client-Configurator-V0.9.7.exe .
+go build -trimpath -buildvcs=false -tags desktop,production -ldflags "-H windowsgui -s -w" -o bin/AI-Client-Configurator-V0.9.8.exe .
 go test ./...
 ```
 

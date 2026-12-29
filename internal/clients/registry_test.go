@@ -18,8 +18,8 @@ func testEndpoint(t *testing.T) adapter.Endpoint {
 	return ep
 }
 
-func TestRegistryHasSevenClients(t *testing.T) {
-	require.Len(t, Registry(), 7)
+func TestRegistryHasEightClients(t *testing.T) {
+	require.Len(t, Registry(), 8)
 }
 
 func TestDetectMissingClientIsNotInstalled(t *testing.T) {
@@ -259,6 +259,34 @@ func TestIconInstallDir(t *testing.T) {
 	require.Equal(t, "", iconInstallDir(`"C:\Apps\WorkBuddy\WorkBuddy.exe",0`))
 	require.Equal(t, "", iconInstallDir(`https://example.invalid/icon.ico`))
 	require.Equal(t, "", iconInstallDir(`icon.ico`))
+}
+
+func TestClaudeDesktopDetectionHelpers(t *testing.T) {
+	packagePath := `C:\Program Files\WindowsApps\Claude_20.3155.2.0_x64__pzs8sxrjxfjjc\app\Claude.exe`
+	aliasPath := `C:\Users\someone\AppData\Local\Microsoft\WindowsApps\Claude_pzs8sxrjxfjjc\claude-desktop.exe`
+	cliPath := `C:\Users\someone\AppData\Roaming\npm\node_modules\@anthropic-ai\claude-code\bin\claude.exe`
+	require.Equal(t, "20.3155.2.0", claudeDesktopPathVersion(packagePath))
+	require.Equal(t, "", claudeDesktopPathVersion(aliasPath))
+	require.True(t, isClaudeDesktopImagePath(packagePath))
+	require.False(t, isClaudeDesktopImagePath(aliasPath))
+	require.False(t, isClaudeDesktopImagePath(cliPath))
+}
+
+func TestClaudeDesktopRegistryEntry(t *testing.T) {
+	var desktop Client
+	for _, c := range Registry() {
+		if c.ID == "claude-desktop" {
+			desktop = c
+		}
+	}
+	require.Equal(t, "claude-desktop", desktop.ID)
+	require.Equal(t, "Claude Desktop", desktop.DisplayName)
+	require.Equal(t, "20.3155.2", desktop.VerifiedVersion)
+	require.Equal(t, SupportAutomatic, desktop.Support)
+	require.Equal(t, "file", desktop.ConfigMode)
+	require.True(t, desktop.RequiresClose)
+	require.True(t, desktop.SupportsBackup)
+	require.Equal(t, []string{`%LOCALAPPDATA%\Claude-3p\configLibrary`}, desktop.ConfigDirs)
 }
 
 func TestParseCommandVersionIgnoresWarnings(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -189,6 +190,17 @@ func probeClientVersion(client Client, exe string) string {
 			return version
 		}
 	}
+	if client.ID == "claude-desktop" {
+		if version := probeVersion(exe); version != "" {
+			return version
+		}
+		if version := claudeDesktopPathVersion(exe); version != "" {
+			return version
+		}
+		if version := claudeDesktopDataVersion(); version != "" {
+			return version
+		}
+	}
 	if version := registryVersionForExe(client, exe); version != "" {
 		return version
 	}
@@ -212,6 +224,9 @@ func probeClientVersion(client Client, exe string) string {
 // CandidatePaths returns all plausible executable locations for a client,
 // combining common install dirs with registry-provided install locations.
 func CandidatePaths(client Client) []string {
+	if client.ID == "claude-desktop" {
+		return candidatePathsForClaudeDesktop()
+	}
 	var dirs []string
 	dirs = append(dirs,
 		filepath.Join(os.Getenv("ProgramFiles"), client.DisplayName),
@@ -248,6 +263,75 @@ func CandidatePaths(client Client) []string {
 		}
 	}
 	return append(out, direct...)
+}
+
+// candidatePathsForClaudeDesktop finds the MSIX package executable: the
+// running process reveals its real path, otherwise the versioned package
+// folder under Program Files\WindowsApps is checked before the app execution
+// alias. The alias itself is a 0-byte reparse point with no file version.
+func candidatePathsForClaudeDesktop() []string {
+	var out []string
+	if exe := runningClaudeDesktopExecutable(); exe != "" {
+		out = append(out, exe)
+	}
+	if programFiles := os.Getenv("ProgramFiles"); programFiles != "" {
+		matches, _ := filepath.Glob(filepath.Join(programFiles, "WindowsApps", "Claude_*", "app", "Claude.exe"))
+		sort.Slice(matches, func(i, j int) bool {
+			return compareVersionLoose(claudeDesktopPathVersion(matches[i]), claudeDesktopPathVersion(matches[j])) > 0
+		})
+		out = append(out, matches...)
+	}
+	if localAppData := os.Getenv("LOCALAPPDATA"); localAppData != "" {
+		matches, _ := filepath.Glob(filepath.Join(localAppData, "Microsoft", "WindowsApps", "Claude_*", "claude-desktop.exe"))
+		sort.Strings(matches)
+		out = append(out, matches...)
+	}
+	return out
+}
+
+// claudeDesktopPathVersion extracts the MSIX package version from a path like
+// ...\WindowsApps\Claude_20.3155.2.0_x64__hash\app\Claude.exe.
+func claudeDesktopPathVersion(path string) string {
+	for _, part := range strings.Split(filepath.ToSlash(path), "/") {
+		if !strings.HasPrefix(strings.ToLower(part), "claude_") {
+			continue
+		}
+		rest := part[len("claude_"):]
+		if i := strings.Index(rest, "_"); i > 0 {
+			if _, err := strconv.Atoi(strings.Split(rest[:i], ".")[0]); err == nil {
+				return rest[:i]
+			}
+		}
+	}
+	return ""
+}
+
+// claudeDesktopDataVersion falls back to the version the desktop app last
+// recorded in its local config when only the versionless alias is reachable.
+func claudeDesktopDataVersion() string {
+	localAppData := os.Getenv("LOCALAPPDATA")
+	if localAppData == "" {
+		return ""
+	}
+	matches, _ := filepath.Glob(filepath.Join(localAppData, "Claude-Data", "claude_*", "config.json"))
+	best := ""
+	for _, path := range matches {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var cfg struct {
+			UpdaterLastSeenVersion string `json:"updaterLastSeenVersion"`
+		}
+		if json.Unmarshal(data, &cfg) != nil {
+			continue
+		}
+		version := strings.TrimSpace(cfg.UpdaterLastSeenVersion)
+		if version != "" && (best == "" || compareVersionLoose(version, best) > 0) {
+			best = version
+		}
+	}
+	return best
 }
 
 // pathSearchDirs returns directories searched for command shims. It merges the

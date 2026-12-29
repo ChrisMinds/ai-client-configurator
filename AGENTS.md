@@ -21,6 +21,13 @@
 - 版本不一致时只做黄色「版本未验证」提示并写入检测原因，不阻断 A 级文件适配；B/C 客户端按各自配置模式展示引导信息或页面自动化入口。
 - 适配新客户端或新版本后：更新对应 `VerifiedVersion`、README 的「已验证版本」列与本文件说明；如有随版本变化的行为（如 Codex `wire_api`），在对应适配器内按版本分支处理。
 
+## Claude Desktop（第三方推理模式）
+
+- A 级自动适配，已验证版本 `20.3155.2`，配置目录 `%LOCALAPPDATA%\Claude-3p\configLibrary`。
+- 写入 `_meta.json`（`appliedId` 指向 `<uuid>.json`）与配置：`inferenceProvider=gateway`、`inferenceCredentialKind=static`、`inferenceGatewayBaseUrl`（裸 origin）、`inferenceGatewayApiKey`、`inferenceGatewayAuthScheme=x-api-key`、`inferenceModels`（全部所选模型，首个为默认，按模型 ID 标注 `anthropicFamilyTier`）。
+- 仅桌面版走官方第三方推理模式时生效；写入前必须关闭 Claude（进程按 `WindowsApps\Claude_*\app\Claude.exe` 路径识别，与 Claude Code CLI 的 `claude.exe` 区分），写入后重启应用加载配置；应用在 3P 模式下会用 Windows DPAPI 加密保存明文 Key，并因 `inferenceModels` 为完整模型 ID 跳过网关模型发现。已有其他推理提供方或其他网关地址时不覆盖。
+- 桌面版是 MSIX 安装（`WindowsApps` 版本目录 + 执行别名），版本优先读包内 `Claude.exe` 文件版本，其次包目录版本号，最后回退 `Claude-Data\claude_*\config.json` 的 `updaterLastSeenVersion`。
+
 ## 页面自动化（Trae IDE）
 
 - Trae IDE 使用 CDP 页面自动化（B 辅助级，非 A 级文件适配）：`internal/pageauto` 启动客户端时附带 `--remote-debugging-port`，按配方在「设置 → 模型」添加或更新自定义模型「AI 客户端配置器 · 模型 ID」，等待连通性测试通过后关闭客户端；客户端运行中会跳过并提示先关闭。
