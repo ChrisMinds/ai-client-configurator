@@ -423,6 +423,14 @@ function renderClients() {
     else if (item.installed) status.classList.add('warn');
     else status.classList.add('bad');
     head.appendChild(status);
+    if (item.installed && item.version && item.version_match === 'different') {
+      const warn = document.createElement('span');
+      warn.className = 'version-warn';
+      warn.textContent = '版本未验证';
+      const baseline = c.verified_version ? `v${c.verified_version}` : '未知';
+      warn.title = `已适配基线 ${baseline}，当前版本 v${item.version}；版本不一致时配置结果可能不同，如遇异常请反馈`;
+      head.appendChild(warn);
+    }
     card.appendChild(head);
 
     const meta = document.createElement('div');
@@ -680,12 +688,21 @@ function resultText(status) {
   return '失败';
 }
 
+let backupGroups = [];
+let backupBusy = false;
+let backupConfirm = null;
+let backupUndo = null;
+let backupAutoBackups = {};
+
 function openBackupModal() {
   document.getElementById('backupModal').classList.remove('hidden');
-  const status = document.getElementById('backupStatus');
-  status.textContent = '';
-  status.title = '';
-  status.className = 'update-status';
+  backupGroups = [];
+  backupBusy = false;
+  backupConfirm = null;
+  backupUndo = null;
+  backupAutoBackups = {};
+  setBackupStatus('', '');
+  renderBackupUndo();
   loadBackups();
 }
 
@@ -693,74 +710,296 @@ function closeBackupModal() {
   document.getElementById('backupModal').classList.add('hidden');
 }
 
+function setBackupStatus(text, kind) {
+  const status = document.getElementById('backupStatus');
+  status.textContent = text;
+  status.title = '';
+  status.className = 'update-status' + (kind ? ' ' + kind : '');
+}
+
+function renderBackupUndo() {
+  const box = document.getElementById('backupUndo');
+  box.innerHTML = '';
+  if (!backupUndo) {
+    box.classList.add('hidden');
+    return;
+  }
+  box.classList.remove('hidden');
+  const text = document.createElement('span');
+  text.className = 'backup-undo-text';
+  text.textContent = `已恢复 ${backupUndo.displayName} 在 ${backupUndo.time} 的备份，当前配置已自动备份`;
+  box.appendChild(text);
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'backup-undo-btn';
+  btn.textContent = backupBusy ? '正在撤销…' : '撤销本次恢复';
+  btn.disabled = backupBusy;
+  btn.onclick = undoBackupRestore;
+  box.appendChild(btn);
+}
+
+function relativeBackupTime(ts) {
+  if (!ts) return '';
+  const diff = Date.now() - ts;
+  if (diff < 0) return '刚刚';
+  if (diff < 60000) return '刚刚';
+  const minutes = Math.floor(diff / 60000);
+  if (minutes < 60) return `${minutes} 分钟前`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} 小时前`;
+  const days = Math.floor(hours / 24);
+  if (days < 30) return `${days} 天前`;
+  return '';
+}
+
+function formatBackupSize(bytes) {
+  if (bytes === undefined || bytes === null) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function backupPlaceholder(text) {
+  const empty = document.createElement('div');
+  empty.className = 'backup-empty';
+  empty.textContent = text;
+  return empty;
+}
+
 async function loadBackups() {
   const body = document.getElementById('backupBody');
   body.innerHTML = '';
+  body.appendChild(backupPlaceholder('正在读取备份…'));
   if (!App || !App.ListBackups) {
-    const empty = document.createElement('div');
-    empty.className = 'backup-empty';
-    empty.textContent = '当前版本不支持备份回滚';
-    body.appendChild(empty);
+    body.innerHTML = '';
+    body.appendChild(backupPlaceholder('当前版本不支持备份回滚'));
     return;
   }
   let groups;
   try {
     groups = await App.ListBackups();
   } catch (err) {
+    body.innerHTML = '';
+    body.appendChild(backupPlaceholder('加载失败：' + errorText(err)));
+    return;
+  }
+  backupGroups = groups || [];
+  renderBackupGroups();
+}
+
+function renderBackupGroups() {
+  const body = document.getElementById('backupBody');
+  const scrollTop = body.scrollTop;
+  body.innerHTML = '';
+  if (!backupGroups.length) {
     const empty = document.createElement('div');
     empty.className = 'backup-empty';
-    empty.textContent = '加载失败';
-    empty.title = errorText(err);
+    const line1 = document.createElement('div');
+    line1.textContent = '暂无可用备份';
+    const line2 = document.createElement('div');
+    line2.className = 'backup-empty-sub';
+    line2.textContent = '配置客户端或恢复备份前会自动创建备份';
+    empty.appendChild(line1);
+    empty.appendChild(line2);
     body.appendChild(empty);
     return;
   }
-  if (!groups || !groups.length) {
-    const empty = document.createElement('div');
-    empty.className = 'backup-empty';
-    empty.textContent = '暂无备份';
-    body.appendChild(empty);
-    return;
-  }
-  groups.forEach((group) => {
+  backupGroups.forEach((group) => {
     const section = document.createElement('div');
     section.className = 'backup-group';
+
     const head = document.createElement('div');
     head.className = 'backup-client';
-    head.textContent = group.display_name;
+    const info = document.createElement('div');
+    info.className = 'backup-client-info';
+    const nameRow = document.createElement('div');
+    nameRow.className = 'backup-client-name-row';
+    const name = document.createElement('span');
+    name.className = 'backup-client-name';
+    name.textContent = group.display_name;
+    nameRow.appendChild(name);
+    if (group.running && group.requires_close) {
+      const running = document.createElement('span');
+      running.className = 'backup-tag warn';
+      running.textContent = '运行中，关闭后可恢复';
+      nameRow.appendChild(running);
+    }
+    info.appendChild(nameRow);
+    if (group.config_path) {
+      const path = document.createElement('div');
+      path.className = 'backup-path';
+      path.textContent = group.config_path;
+      path.title = group.config_path;
+      info.appendChild(path);
+    }
+    head.appendChild(info);
     section.appendChild(head);
-    (group.backups || []).forEach((item) => {
-      const row = document.createElement('div');
-      row.className = 'backup-row';
-      const time = document.createElement('span');
-      time.className = 'backup-time';
-      time.textContent = item.time;
-      time.title = item.name;
-      row.appendChild(time);
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.textContent = '恢复';
-      btn.onclick = async () => {
-        btn.disabled = true;
-        const status = document.getElementById('backupStatus');
-        status.textContent = '';
-        status.title = '';
-        status.className = 'update-status';
-        try {
-          await App.RestoreBackup(group.client_id, item.name);
-          status.textContent = '成功';
-          status.title = '请重新打开对应客户端';
-          status.className = 'update-status ok';
-          await loadBackups();
-        } catch (err) {
-          status.textContent = '失败';
-          status.title = errorText(err);
-          status.className = 'update-status bad';
-          btn.disabled = false;
-        }
-      };
-      row.appendChild(btn);
-      section.appendChild(row);
+
+    (group.backups || []).forEach((item, index) => {
+      const section2 = document.createElement('div');
+      section2.className = 'backup-item';
+      if (backupConfirm && backupConfirm.clientId === group.client_id && backupConfirm.name === item.name) {
+        section2.appendChild(renderBackupConfirm(group, item));
+      } else {
+        section2.appendChild(renderBackupRow(group, item, index === 0));
+      }
+      section.appendChild(section2);
     });
     body.appendChild(section);
   });
+  body.scrollTop = scrollTop;
+}
+
+function renderBackupRow(group, item, isLatest) {
+  const row = document.createElement('div');
+  row.className = 'backup-row';
+
+  const main = document.createElement('div');
+  main.className = 'backup-row-main';
+
+  const timeLine = document.createElement('div');
+  timeLine.className = 'backup-time-line';
+  const time = document.createElement('span');
+  time.className = 'backup-time';
+  time.textContent = item.time;
+  time.title = item.name;
+  timeLine.appendChild(time);
+  const rel = relativeBackupTime(item.timestamp);
+  if (rel) {
+    const relEl = document.createElement('span');
+    relEl.className = 'backup-rel';
+    relEl.textContent = rel;
+    timeLine.appendChild(relEl);
+  }
+  main.appendChild(timeLine);
+
+  const meta = document.createElement('div');
+  meta.className = 'backup-meta';
+  if (isLatest) {
+    const latest = document.createElement('span');
+    latest.className = 'backup-tag latest';
+    latest.textContent = '最新';
+    meta.appendChild(latest);
+  }
+  if (backupAutoBackups[group.client_id] === item.name) {
+    const auto = document.createElement('span');
+    auto.className = 'backup-tag';
+    auto.textContent = '回滚前自动备份';
+    meta.appendChild(auto);
+  }
+  const size = formatBackupSize(item.size);
+  if (size) {
+    const sizeEl = document.createElement('span');
+    sizeEl.className = 'backup-size';
+    sizeEl.textContent = size;
+    meta.appendChild(sizeEl);
+  }
+  if (meta.childNodes.length) main.appendChild(meta);
+  row.appendChild(main);
+
+  const actions = document.createElement('div');
+  actions.className = 'backup-actions';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.textContent = '恢复';
+  const blocked = isBackupRestoreBlocked(group);
+  btn.disabled = backupBusy || blocked;
+  if (blocked) btn.title = '客户端正在运行，请先关闭后恢复';
+  btn.onclick = () => {
+    backupConfirm = { clientId: group.client_id, name: item.name };
+    renderBackupGroups();
+  };
+  actions.appendChild(btn);
+  row.appendChild(actions);
+  return row;
+}
+
+function renderBackupConfirm(group, item) {
+  const confirm = document.createElement('div');
+  confirm.className = 'backup-confirm';
+  const text = document.createElement('div');
+  text.className = 'backup-confirm-text';
+  text.textContent = `将当前配置覆盖为 ${item.time} 的备份；覆盖前会先自动备份当前配置，可撤销。`;
+  confirm.appendChild(text);
+  const actions = document.createElement('div');
+  actions.className = 'backup-confirm-actions';
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'ghost';
+  cancel.textContent = '取消';
+  cancel.disabled = backupBusy;
+  cancel.onclick = () => {
+    backupConfirm = null;
+    renderBackupGroups();
+  };
+  const ok = document.createElement('button');
+  ok.type = 'button';
+  ok.className = 'primary';
+  ok.textContent = backupBusy ? '正在恢复…' : '确认恢复';
+  ok.disabled = backupBusy || isBackupRestoreBlocked(group);
+  ok.onclick = () => restoreBackup(group, item);
+  actions.appendChild(cancel);
+  actions.appendChild(ok);
+  confirm.appendChild(actions);
+  return confirm;
+}
+
+function isBackupRestoreBlocked(group) {
+  return !!(group.running && group.requires_close);
+}
+
+async function restoreBackup(group, item) {
+  if (backupBusy) return;
+  backupBusy = true;
+  backupConfirm = { clientId: group.client_id, name: item.name };
+  renderBackupGroups();
+  setBackupStatus('正在恢复备份…', '');
+  try {
+    const res = await App.RestoreBackup(group.client_id, item.name);
+    if (res && res.current_backup) {
+      backupAutoBackups[group.client_id] = res.current_backup;
+      backupUndo = {
+        clientId: group.client_id,
+        displayName: group.display_name,
+        time: item.time,
+        currentBackup: res.current_backup,
+      };
+    } else {
+      backupUndo = null;
+    }
+    backupConfirm = null;
+    backupBusy = false;
+    setBackupStatus(`已恢复 ${group.display_name} 在 ${item.time} 的备份；请重新打开客户端后生效`, 'ok');
+    renderBackupUndo();
+    await loadBackups();
+  } catch (err) {
+    backupBusy = false;
+    backupConfirm = null;
+    setBackupStatus('恢复失败：' + errorText(err), 'bad');
+    renderBackupGroups();
+  }
+}
+
+async function undoBackupRestore() {
+  if (backupBusy || !backupUndo) return;
+  const target = backupUndo;
+  backupBusy = true;
+  renderBackupUndo();
+  setBackupStatus('正在撤销恢复…', '');
+  try {
+    const res = await App.RestoreBackup(target.clientId, target.currentBackup);
+    if (res && res.current_backup) {
+      backupAutoBackups[target.clientId] = res.current_backup;
+    }
+    backupUndo = null;
+    backupBusy = false;
+    setBackupStatus(`已撤销恢复，${target.displayName} 的配置已回到恢复前状态`, 'ok');
+    renderBackupUndo();
+    await loadBackups();
+  } catch (err) {
+    backupBusy = false;
+    setBackupStatus('撤销失败：' + errorText(err), 'bad');
+    renderBackupUndo();
+    renderBackupGroups();
+  }
 }

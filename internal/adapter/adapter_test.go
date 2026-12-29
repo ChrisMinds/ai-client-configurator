@@ -47,3 +47,23 @@ func TestEndpointMatchesURL(t *testing.T) {
 	require.False(t, ep.MatchesURL(""))
 	require.False(t, Endpoint{}.MatchesURL("https://gw.example.com/v1"))
 }
+func TestCompareClientVersion(t *testing.T) {
+	cases := []struct {
+		detected string
+		verified string
+		want     VersionMatch
+	}{
+		{"5.12.1.0", "5.12.1", VersionVerified},
+		{"v0.6.8", "0.6.8", VersionVerified},
+		{"0.180.0", "0.180.0", VersionVerified},
+		{"0.180.0", "0.95.0", VersionDifferent},
+		{"0.95.0-alpha.6", "0.95.0", VersionDifferent},
+		{"2.1.358", "2.1.358", VersionVerified},
+		{"2.1.359", "2.1.358", VersionDifferent},
+		{"", "1.0.0", VersionUnknown},
+		{"1.0.0", "", VersionUnknown},
+	}
+	for _, c := range cases {
+		require.Equal(t, c.want, CompareClientVersion(c.detected, c.verified), "%q vs %q", c.detected, c.verified)
+	}
+}

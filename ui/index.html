@@ -25,7 +25,7 @@
 
     <div class="workspace">
       <div class="col">
-        <section class="step">
+        <section class="step step-grow">
           <div class="step-head">
             <span class="step-no">1</span>
             <div class="step-title">
@@ -123,10 +123,11 @@
       <div class="modal-head">
         <div>
           <h3>备份与回滚</h3>
-          <p>选择备份恢复对应客户端配置</p>
+          <p>选择备份恢复对应客户端配置；恢复前会自动备份当前配置</p>
         </div>
         <button id="backupClose" class="ghost">关闭</button>
       </div>
+      <div id="backupUndo" class="backup-undo hidden"></div>
       <div id="backupBody" class="backup-body"></div>
       <div id="backupStatus" class="update-status"></div>
       <div class="modal-foot">

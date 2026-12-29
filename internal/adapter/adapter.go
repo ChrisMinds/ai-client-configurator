@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -57,6 +58,58 @@ func (e Endpoint) MatchesURL(raw string) bool {
 		return strings.EqualFold(other.Origin, e.Origin)
 	}
 	return strings.Contains(strings.ToLower(raw), strings.ToLower(e.Host))
+}
+
+// VersionMatch classifies a detected client version against the baseline
+// version an adapter has been verified against.
+type VersionMatch string
+
+const (
+	VersionVerified  VersionMatch = "verified"
+	VersionDifferent VersionMatch = "different"
+	VersionUnknown   VersionMatch = "unknown"
+)
+
+var versionCorePattern = regexp.MustCompile(`^[vV]?\s*(\d+(?:\.\d+)*)((?:-[0-9A-Za-z.\-]+)?)`)
+
+// CompareClientVersion reports whether detected matches verified. Leading v,
+// trailing zero segments and whitespace are ignored; pre-release suffixes are
+// compared as-is. Missing values yield VersionUnknown.
+func CompareClientVersion(detected, verified string) VersionMatch {
+	detected = strings.TrimSpace(detected)
+	verified = strings.TrimSpace(verified)
+	if detected == "" || verified == "" {
+		return VersionUnknown
+	}
+	if d, ok := normalizeVersionCore(detected); ok {
+		if v, ok := normalizeVersionCore(verified); ok {
+			if d == v {
+				return VersionVerified
+			}
+			return VersionDifferent
+		}
+	}
+	if strings.EqualFold(detected, verified) {
+		return VersionVerified
+	}
+	return VersionDifferent
+}
+
+func normalizeVersionCore(raw string) (string, bool) {
+	m := versionCorePattern.FindStringSubmatch(strings.TrimSpace(raw))
+	if m == nil {
+		return "", false
+	}
+	parts := strings.Split(m[1], ".")
+	for len(parts) > 1 && parts[len(parts)-1] == "0" {
+		parts = parts[:len(parts)-1]
+	}
+	for i, part := range parts {
+		if n, err := strconv.Atoi(part); err == nil {
+			parts[i] = strconv.Itoa(n)
+		}
+	}
+	return strings.Join(parts, ".") + strings.ToLower(m[2]), true
 }
 
 // InstallStatus is the shared install/config status vocabulary used by the

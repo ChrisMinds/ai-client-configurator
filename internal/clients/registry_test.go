@@ -120,7 +120,15 @@ func TestValidateExecutable(t *testing.T) {
 	require.Error(t, ValidateExecutable(client, dir))
 }
 
+func stubPersistedPath(t *testing.T) {
+	t.Helper()
+	prev := persistedPathValues
+	persistedPathValues = func() []string { return nil }
+	t.Cleanup(func() { persistedPathValues = prev })
+}
+
 func TestDetectContinueViaCLIOrConfigDir(t *testing.T) {
+	stubPersistedPath(t)
 	home := t.TempDir()
 	binDir := t.TempDir()
 	t.Setenv("USERPROFILE", home)
@@ -177,6 +185,37 @@ func TestDetectCodexVersionFromBatchShim(t *testing.T) {
 	require.Equal(t, "0.94.0", d.Version)
 }
 
+func TestDetectFindsNpmCliViaNpmrcPrefix(t *testing.T) {
+	home := t.TempDir()
+	binDir := filepath.Join(t.TempDir(), "custom prefix")
+	require.NoError(t, os.MkdirAll(binDir, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(binDir, "aicc-probe-cli.cmd"), []byte("@echo off\r\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".npmrc"), []byte("registry=https://registry.npmmirror.com\nprefix="+binDir+"\r\n"), 0600))
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("PATH", t.TempDir())
+	client := Client{
+		ID:            "npm-prefix-test",
+		DisplayName:   "NPM Prefix Test",
+		Edition:       "cli",
+		ExeNames:      []string{"aicc-probe-cli.exe"},
+		RegistryNames: []string{"NoSuchNpmPrefixRegistryXYZ"},
+		Support:       SupportBlocked,
+	}
+	d := Detect(client, testEndpoint(t))
+	require.True(t, d.Installed)
+	require.Equal(t, filepath.Join(binDir, "aicc-probe-cli.cmd"), d.ExePath)
+}
+
+func TestFindInDirsRequiresExecutableExtension(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "aicc-nonexec"), []byte("#!/bin/sh\n"), 0600))
+	t.Setenv("PATHEXT", ".COM;.EXE;.BAT;.CMD")
+	require.Empty(t, findInDirs("aicc-nonexec", []string{dir}))
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "aicc-nonexec.cmd"), []byte("@echo off\r\n"), 0600))
+	require.Equal(t, filepath.Join(dir, "aicc-nonexec.cmd"), findInDirs("aicc-nonexec", []string{dir}))
+}
+
 func TestDetectUsesLocatedExecutableOverride(t *testing.T) {
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "WorkBuddy.exe")
@@ -194,4 +233,27 @@ func TestDetectUsesLocatedExecutableOverride(t *testing.T) {
 	d := Detect(client, testEndpoint(t))
 	require.True(t, d.Installed)
 	require.Equal(t, exe, d.ExePath)
+}
+
+func TestAdaptedClientsHaveVerifiedVersion(t *testing.T) {
+	for _, c := range Registry() {
+		if c.Support == SupportAutomatic || c.ConfigMode == "ui-automation" {
+			require.NotEmpty(t, c.VerifiedVersion, c.ID)
+		}
+	}
+}
+
+func TestIconInstallDir(t *testing.T) {
+	require.Equal(t, `C:\Users\example\AppData\Local\Programs\Qoder`, iconInstallDir(`C:\Users\example\AppData\Local\Programs\Qoder\uninstallerIcon.ico`))
+	require.Equal(t, "", iconInstallDir(`"C:\Apps\WorkBuddy\WorkBuddy.exe",0`))
+	require.Equal(t, "", iconInstallDir(`https://example.invalid/icon.ico`))
+	require.Equal(t, "", iconInstallDir(`icon.ico`))
+}
+
+func TestParseCommandVersionIgnoresWarnings(t *testing.T) {
+	out := "RequestsDependencyWarning: urllib3 (2.6.3) does not match\naider 0.86.2\n"
+	require.Equal(t, "0.86.2", parseCommandVersion(out))
+	require.Equal(t, "2.1.358", parseCommandVersion("2.1.358 (Claude Code)\r\n"))
+	require.Equal(t, "1.5.47", parseCommandVersion("1.5.47\n"))
+	require.Equal(t, "", parseCommandVersion("no version here"))
 }

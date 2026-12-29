@@ -3,9 +3,9 @@ package clients
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"ai-client-configurator/internal/adapter"
 	"ai-client-configurator/internal/aiderconf"
@@ -40,6 +40,7 @@ type Client struct {
 	ID                string       `json:"id"`
 	DisplayName       string       `json:"display_name"`
 	Edition           string       `json:"edition"`
+	VerifiedVersion   string       `json:"verified_version,omitempty"`
 	ExeNames          []string     `json:"exe_names"`
 	RegistryNames     []string     `json:"registry_names"`
 	ConfigDirs        []string     `json:"config_dirs"`
@@ -54,23 +55,25 @@ type Client struct {
 }
 
 type Detection struct {
-	Client    Client        `json:"client"`
-	Installed bool          `json:"installed"`
-	Version   string        `json:"version,omitempty"`
-	ExePath   string        `json:"exe_path,omitempty"`
-	ConfigDir string        `json:"config_dir,omitempty"`
-	Status    InstallStatus `json:"status"`
-	Running   bool          `json:"running"`
-	Reasons   []string      `json:"reasons"`
-	Writable  bool          `json:"writable"`
+	Client       Client               `json:"client"`
+	Installed    bool                 `json:"installed"`
+	Version      string               `json:"version,omitempty"`
+	VersionMatch adapter.VersionMatch `json:"version_match,omitempty"`
+	ExePath      string               `json:"exe_path,omitempty"`
+	ConfigDir    string               `json:"config_dir,omitempty"`
+	Status       InstallStatus        `json:"status"`
+	Running      bool                 `json:"running"`
+	Reasons      []string             `json:"reasons"`
+	Writable     bool                 `json:"writable"`
 }
 
 func Registry() []Client {
-	return []Client{
+	list := []Client{
 		{
 			ID:                "workbuddy",
 			DisplayName:       "WorkBuddy",
 			Edition:           "desktop",
+			VerifiedVersion:   "5.13.2",
 			ExeNames:          []string{"workbuddy.exe"},
 			RegistryNames:     []string{"WorkBuddy"},
 			ConfigDirs:        []string{`%USERPROFILE%\.workbuddy`},
@@ -86,6 +89,7 @@ func Registry() []Client {
 			ID:                "codex-cli",
 			DisplayName:       "Codex CLI",
 			Edition:           "cli",
+			VerifiedVersion:   "0.180.0",
 			ExeNames:          []string{"codex.exe"},
 			RegistryNames:     []string{"Codex CLI", "OpenAI Codex"},
 			ConfigDirs:        []string{`%USERPROFILE%\.codex`},
@@ -102,6 +106,7 @@ func Registry() []Client {
 			ID:                "claude-code",
 			DisplayName:       "Claude Code",
 			Edition:           "cli",
+			VerifiedVersion:   "2.1.358",
 			ExeNames:          []string{"claude.exe"},
 			RegistryNames:     []string{"Claude Code", "Claude"},
 			ConfigDirs:        []string{`%USERPROFILE%\.claude`},
@@ -118,6 +123,7 @@ func Registry() []Client {
 			ID:                "aider",
 			DisplayName:       "Aider",
 			Edition:           "cli",
+			VerifiedVersion:   "0.86.2",
 			ExeNames:          []string{"aider.exe"},
 			RegistryNames:     []string{"Aider"},
 			ConfigDirs:        []string{`%USERPROFILE%`},
@@ -134,6 +140,7 @@ func Registry() []Client {
 			ID:                "continue",
 			DisplayName:       "Continue",
 			Edition:           "ide-extension",
+			VerifiedVersion:   "1.5.47",
 			ExeNames:          []string{"continue.exe", "cn.exe"},
 			RegistryNames:     []string{"Continue"},
 			ConfigDirs:        []string{`%USERPROFILE%\.continue`},
@@ -147,22 +154,23 @@ func Registry() []Client {
 			Reason:            "写入 ~/.continue/config.yaml 并加 roles=[chat,edit,apply]；支持 Continue CLI (cn) 或 IDE 扩展，重新加载 Continue 生效",
 		},
 		{
-			ID:            "qoder-ide",
-			DisplayName:   "Qoder IDE",
-			Edition:       "ide",
-			ExeNames:      []string{"qoder.exe", "Qoder CN.exe"},
-			RegistryNames: []string{"Qoder"},
-			ConfigDirs:    []string{`%APPDATA%\Qoder`, `%APPDATA%\com.qoder.app.stable`, `%USERPROFILE%\.qoder`, `%APPDATA%\com.qodercn.app.stable`, `%USERPROFILE%\.qoder-cn`},
-			Support:       SupportAssisted,
-			ConfigMode:    "ui-automation",
-			ManualDoc:     "https://docs.qoder.com/user-guide/chat/custom-models",
-			Reason:        "实验性：仅对 Qoder 国际版 0.6.1 做 UI 自动化（Windows UIAutomation），需通过 CLI 入口运行；Qoder CN 与其它版本回退手动配置",
+			ID:              "qoder-ide",
+			DisplayName:     "Qoder IDE",
+			Edition:         "ide",
+			VerifiedVersion: "0.6.6",
+			ExeNames:        []string{"qoder.exe", "Qoder CN.exe"},
+			RegistryNames:   []string{"Qoder"},
+			ConfigDirs:      []string{`%APPDATA%\Qoder`, `%APPDATA%\com.qoder.app.stable`, `%USERPROFILE%\.qoder`, `%APPDATA%\com.qodercn.app.stable`, `%USERPROFILE%\.qoder-cn`},
+			Support:         SupportAssisted,
+			ConfigMode:      "ui-automation",
+			ManualDoc:       "https://docs.qoder.com/user-guide/chat/custom-models",
+			Reason:          "实验性：仅对 Qoder 国际版 0.6.6 做 UI 自动化（Windows UIAutomation），需通过 CLI 入口运行；其它版本与 Qoder CN 回退手动配置",
 		},
 		{
 			ID:            "qoder-cli",
 			DisplayName:   "Qoder CLI",
 			Edition:       "cli",
-			ExeNames:      []string{"qoder-cli.exe", "qoder.exe"},
+			ExeNames:      []string{"qoder-cli.exe", "qoder.cmd"},
 			RegistryNames: []string{"Qoder CLI"},
 			ConfigDirs:    []string{`%USERPROFILE%\.qoder`},
 			Support:       SupportAssisted,
@@ -195,6 +203,7 @@ func Registry() []Client {
 			Reason:        "界面支持模型配置，但自动化方式未确认",
 		},
 	}
+	return applyLocalVerifiedOverrides(list)
 }
 
 // ExpandPath delegates to the shared adapter helper so config adapters and
@@ -235,11 +244,14 @@ func findExecutable(client Client) (string, string, bool) {
 		}
 	}
 	// CLI tools installed via npm/pip live outside the usual install dirs but
-	// are reachable through PATH (including .cmd shims).
+	// are reachable through PATH (including .cmd shims). The persisted PATH
+	// is searched too: GUI apps launched before a PATH change keep the stale
+	// environment and would otherwise miss newly installed CLIs.
+	dirs := pathSearchDirs()
 	for _, name := range client.ExeNames {
 		stem := strings.TrimSuffix(name, filepath.Ext(name))
 		for _, candidate := range []string{stem, name} {
-			if path, err := exec.LookPath(candidate); err == nil {
+			if path := findInDirs(candidate, dirs); path != "" {
 				return path, filepath.Dir(path), true
 			}
 		}
@@ -277,8 +289,12 @@ func Detect(client Client, endpoint adapter.Endpoint) Detection {
 	if found {
 		out.Installed = true
 		out.ExePath = exe
-		out.Version = probeClientVersion(client.ID, exe)
+		out.Version = probeClientVersion(client, exe)
+		out.VersionMatch = adapter.CompareClientVersion(out.Version, client.VerifiedVersion)
 		out.Reasons = append(out.Reasons, fmt.Sprintf("发现可执行文件 %s", exe))
+		if out.VersionMatch == adapter.VersionDifferent {
+			out.Reasons = append(out.Reasons, fmt.Sprintf("客户端版本 v%s 与已验证基线 v%s 不一致，可能尚未适配", out.Version, client.VerifiedVersion))
+		}
 	} else if len(client.ExeNames) == 0 || client.Edition == "ide-extension" {
 		// Clients without their own binary (IDE extensions) count as installed
 		// when their config directory exists. Continue also ships a CLI (cn),
@@ -344,10 +360,17 @@ func inspectConfig(client Client, configDir string, endpoint adapter.Endpoint) (
 }
 
 func DetectAll(endpoint adapter.Endpoint) []Detection {
-	var out []Detection
-	for _, c := range Registry() {
-		out = append(out, Detect(c, endpoint))
+	list := Registry()
+	out := make([]Detection, len(list))
+	var wg sync.WaitGroup
+	for i, c := range list {
+		wg.Add(1)
+		go func(i int, c Client) {
+			defer wg.Done()
+			out[i] = Detect(c, endpoint)
+		}(i, c)
 	}
+	wg.Wait()
 	return out
 }
 

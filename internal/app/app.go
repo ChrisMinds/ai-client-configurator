@@ -28,7 +28,7 @@ import (
 
 // Version is the application version shown in the UI, window title and
 // Windows file properties.
-const Version = "0.9.3"
+const Version = "0.9.4"
 
 // App is the object Wails binds to the frontend. Endpoint is the
 // user-supplied OpenAI-compatible gateway; the tool ships without a default.
@@ -199,16 +199,17 @@ func (a *App) LocateClient(clientID string) (string, error) {
 }
 
 type ClientStatus struct {
-	Client    clients.Client        `json:"client"`
-	Installed bool                  `json:"installed"`
-	Version   string                `json:"version,omitempty"`
-	ExePath   string                `json:"exe_path,omitempty"`
-	ConfigDir string                `json:"config_dir,omitempty"`
-	Status    clients.InstallStatus `json:"status"`
-	Running   bool                  `json:"running"`
-	Support   clients.SupportLevel  `json:"support"`
-	Reasons   []string              `json:"reasons"`
-	Writable  bool                  `json:"writable"`
+	Client       clients.Client        `json:"client"`
+	Installed    bool                  `json:"installed"`
+	Version      string                `json:"version,omitempty"`
+	VersionMatch adapter.VersionMatch  `json:"version_match,omitempty"`
+	ExePath      string                `json:"exe_path,omitempty"`
+	ConfigDir    string                `json:"config_dir,omitempty"`
+	Status       clients.InstallStatus `json:"status"`
+	Running      bool                  `json:"running"`
+	Support      clients.SupportLevel  `json:"support"`
+	Reasons      []string              `json:"reasons"`
+	Writable     bool                  `json:"writable"`
 }
 
 type ModelsResult struct {
@@ -248,18 +249,32 @@ type ConfigureResponse struct {
 	Results []ConfigureResult `json:"results"`
 }
 
-// BackupItem is one tool-created config backup. Only the bare file name and
-// display time are sent to the UI; backup contents are never exposed.
+// BackupItem is one tool-created config backup. Only the bare file name,
+// display time and size are sent to the UI; backup contents are never exposed.
 type BackupItem struct {
-	Name string `json:"name"`
-	Time string `json:"time"`
-	Size int64  `json:"size,omitempty"`
+	Name      string `json:"name"`
+	Time      string `json:"time"`
+	Timestamp int64  `json:"timestamp"`
+	Size      int64  `json:"size,omitempty"`
 }
 
 type ClientBackupGroup struct {
-	ClientID    string       `json:"client_id"`
-	DisplayName string       `json:"display_name"`
-	Backups     []BackupItem `json:"backups"`
+	ClientID      string       `json:"client_id"`
+	DisplayName   string       `json:"display_name"`
+	ConfigPath    string       `json:"config_path,omitempty"`
+	Running       bool         `json:"running,omitempty"`
+	RequiresClose bool         `json:"requires_close,omitempty"`
+	Backups       []BackupItem `json:"backups"`
+}
+
+// RestoreBackupResult tells the UI which backup was restored and the name of
+// the automatic backup of the pre-restore config (used for one-click undo).
+type RestoreBackupResult struct {
+	ClientID      string `json:"client_id"`
+	DisplayName   string `json:"display_name"`
+	RestoredFrom  string `json:"restored_from"`
+	CurrentBackup string `json:"current_backup,omitempty"`
+	Message       string `json:"message"`
 }
 
 // ListBackups returns clients that have rollback-capable config backups.
@@ -277,18 +292,28 @@ func (a *App) ListBackups() ([]ClientBackupGroup, error) {
 		if err != nil || len(backups) == 0 {
 			continue
 		}
+		running := false
+		if client.RequiresClose && len(client.ExeNames) > 0 {
+			if r, err := clients.ProcessRunning(client.ExeNames...); err == nil {
+				running = r
+			}
+		}
 		items := make([]BackupItem, 0, len(backups))
 		for _, backup := range backups {
 			items = append(items, BackupItem{
-				Name: backup.Name,
-				Time: backup.Created.Format("2006-01-02 15:04:05"),
-				Size: backup.Size,
+				Name:      backup.Name,
+				Time:      backup.Created.Format("2006-01-02 15:04:05"),
+				Timestamp: backup.Created.UnixMilli(),
+				Size:      backup.Size,
 			})
 		}
 		groups = append(groups, ClientBackupGroup{
-			ClientID:    client.ID,
-			DisplayName: client.DisplayName,
-			Backups:     items,
+			ClientID:      client.ID,
+			DisplayName:   client.DisplayName,
+			ConfigPath:    path,
+			Running:       running,
+			RequiresClose: client.RequiresClose,
+			Backups:       items,
 		})
 	}
 	return groups, nil
@@ -296,29 +321,41 @@ func (a *App) ListBackups() ([]ClientBackupGroup, error) {
 
 // RestoreBackup restores one config backup for a single client, backing up the
 // current config first so the restore can itself be undone.
-func (a *App) RestoreBackup(clientID, backupName string) error {
+func (a *App) RestoreBackup(clientID, backupName string) (RestoreBackupResult, error) {
 	client, ok := findClient(clientID)
 	if !ok {
-		return errors.New("未知客户端")
+		return RestoreBackupResult{}, errors.New("未知客户端")
 	}
 	if !client.SupportsBackup {
-		return errors.New("该客户端不支持恢复备份")
+		return RestoreBackupResult{}, errors.New("该客户端不支持恢复备份")
 	}
 	if client.RequiresClose && len(client.ExeNames) > 0 {
 		running, err := clients.ProcessRunning(client.ExeNames...)
 		if err != nil {
-			return errors.New("无法检查客户端运行状态")
+			return RestoreBackupResult{}, errors.New("无法检查客户端运行状态")
 		}
 		if running {
-			return errors.New("客户端正在运行，请关闭后重试")
+			return RestoreBackupResult{}, errors.New("客户端正在运行，请关闭后重试")
 		}
 	}
 	path, err := clientConfigPath(client)
 	if err != nil {
-		return err
+		return RestoreBackupResult{}, err
 	}
-	_, err = filetx.Restore(path, backupName, 3)
-	return err
+	currentBackup, err := filetx.Restore(path, backupName, 3)
+	if err != nil {
+		return RestoreBackupResult{}, err
+	}
+	if currentBackup != "" {
+		currentBackup = filepath.Base(currentBackup)
+	}
+	return RestoreBackupResult{
+		ClientID:      client.ID,
+		DisplayName:   client.DisplayName,
+		RestoredFrom:  backupName,
+		CurrentBackup: currentBackup,
+		Message:       "已恢复备份，请重新打开 " + client.DisplayName + " 后生效",
+	}, nil
 }
 
 func clientConfigPath(client clients.Client) (string, error) {
@@ -346,16 +383,17 @@ func (a *App) Scan() []ClientStatus {
 	var out []ClientStatus
 	for _, d := range clients.DetectAll(a.Endpoint) {
 		out = append(out, ClientStatus{
-			Client:    d.Client,
-			Installed: d.Installed,
-			Version:   d.Version,
-			ExePath:   d.ExePath,
-			ConfigDir: d.ConfigDir,
-			Status:    d.Status,
-			Running:   d.Running,
-			Support:   d.Client.Support,
-			Reasons:   d.Reasons,
-			Writable:  d.Client.Support == clients.SupportAutomatic,
+			Client:       d.Client,
+			Installed:    d.Installed,
+			Version:      d.Version,
+			VersionMatch: d.VersionMatch,
+			ExePath:      d.ExePath,
+			ConfigDir:    d.ConfigDir,
+			Status:       d.Status,
+			Running:      d.Running,
+			Support:      d.Client.Support,
+			Reasons:      d.Reasons,
+			Writable:     d.Client.Support == clients.SupportAutomatic,
 		})
 	}
 	return out
@@ -603,6 +641,11 @@ func (a *App) configureQoderUI(req ConfigureRequest, client clients.Client, endp
 		base.Reason = "未检测到 Qoder 安装"
 		return base
 	}
+	if detection.VersionMatch != adapter.VersionVerified {
+		base.Status = "skipped"
+		base.Reason = fmt.Sprintf("界面自动化仅验证过 v%s，当前版本 %s 尚未适配，请按说明手动配置", client.VerifiedVersion, versionLabel(detection.Version))
+		return base
+	}
 
 	logDir := strings.TrimSpace(req.LogDir)
 	if logDir == "" {
@@ -651,6 +694,14 @@ func findClient(id string) (clients.Client, bool) {
 		}
 	}
 	return clients.Client{}, false
+}
+
+func versionLabel(version string) string {
+	version = strings.TrimSpace(version)
+	if version == "" {
+		return "未识别"
+	}
+	return "v" + version
 }
 
 func (a *App) context() context.Context {

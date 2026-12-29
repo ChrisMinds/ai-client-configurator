@@ -128,16 +128,22 @@ func TestListBackupsAndRestoreBackup(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, groups, 1)
 	require.Equal(t, "continue", groups[0].ClientID)
+	require.Equal(t, filepath.Join(home, ".continue", "config.yaml"), groups[0].ConfigPath)
 	require.Len(t, groups[0].Backups, 1)
 	backupName := groups[0].Backups[0].Name
 	require.NotEmpty(t, groups[0].Backups[0].Time)
+	require.NotZero(t, groups[0].Backups[0].Timestamp)
 
 	configPath := filepath.Join(home, ".continue", "config.yaml")
 	before, err := os.ReadFile(configPath)
 	require.NoError(t, err)
 	require.Contains(t, string(before), "model: model-b")
 
-	require.NoError(t, a.RestoreBackup("continue", backupName))
+	res, err := a.RestoreBackup("continue", backupName)
+	require.NoError(t, err)
+	require.Equal(t, backupName, res.RestoredFrom)
+	require.NotEmpty(t, res.CurrentBackup)
+	require.Contains(t, res.Message, "Continue")
 	restored, err := os.ReadFile(configPath)
 	require.NoError(t, err)
 	require.Contains(t, string(restored), "model: model-a")
@@ -147,8 +153,17 @@ func TestListBackupsAndRestoreBackup(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, groups[0].Backups, 2)
 
-	require.ErrorContains(t, a.RestoreBackup("continue", "../config.yaml"), "备份文件名无效")
-	require.ErrorContains(t, a.RestoreBackup("no-such-client", backupName), "未知客户端")
+	undo, err := a.RestoreBackup("continue", res.CurrentBackup)
+	require.NoError(t, err)
+	require.NotEmpty(t, undo.CurrentBackup)
+	undone, err := os.ReadFile(configPath)
+	require.NoError(t, err)
+	require.Equal(t, string(before), string(undone))
+
+	_, err = a.RestoreBackup("continue", "../config.yaml")
+	require.ErrorContains(t, err, "备份文件名无效")
+	_, err = a.RestoreBackup("no-such-client", backupName)
+	require.ErrorContains(t, err, "未知客户端")
 }
 
 func TestConfigureContinueWritesAllSelectedModels(t *testing.T) {

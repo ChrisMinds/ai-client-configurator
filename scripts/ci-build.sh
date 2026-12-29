@@ -49,6 +49,57 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build \
   -ldflags "-H windowsgui -s -w" \
   -o "bin/${OUT}" .
 
+echo "==> Code signing"
+SIGN_PFX_B64="${SIGN_PFX_BASE64:-}"
+SIGN_PFX_FILE="${SIGN_PFX_PATH:-}"
+SIGN_PFX_PASS="${SIGN_PFX_PASSWORD:-}"
+SIGN_TS_URL="${SIGN_TIMESTAMP_URL:-http://timestamp.digicert.com}"
+SIGN_PRODUCT_NAME="${SIGN_PRODUCT_NAME:-AI Client Configurator}"
+if [ -z "${SIGN_PFX_B64}" ] && [ -z "${SIGN_PFX_FILE}" ]; then
+  echo "    skipped: SIGN_PFX_BASE64 / SIGN_PFX_PATH not set"
+else
+  if [ -z "${SIGN_PFX_PASS}" ]; then
+    echo "SIGN_PFX_PASSWORD is required when signing is configured" >&2
+    exit 1
+  fi
+  TMP_PFX=""
+  cleanup_pfx() { if [ -n "${TMP_PFX}" ]; then rm -f "${TMP_PFX}"; fi; }
+  trap cleanup_pfx EXIT
+  if [ -n "${SIGN_PFX_B64}" ]; then
+    TMP_PFX="$(mktemp "${TMPDIR:-/tmp}/aicc-sign-XXXXXX.p12")"
+    printf '%s' "${SIGN_PFX_B64}" | tr -d '\r\n ' | base64 -d > "${TMP_PFX}"
+    chmod 600 "${TMP_PFX}"
+    PFX="${TMP_PFX}"
+  else
+    PFX="${SIGN_PFX_FILE}"
+  fi
+  if [ ! -f "${PFX}" ]; then
+    echo "Signing certificate not found: ${PFX}" >&2
+    exit 1
+  fi
+  if ! command -v osslsigncode >/dev/null 2>&1; then
+    echo "    installing osslsigncode"
+    if [ "$(id -u)" = "0" ]; then
+      apt-get update -qq && apt-get install -y -qq osslsigncode
+    elif command -v sudo >/dev/null 2>&1; then
+      sudo apt-get update -qq && sudo apt-get install -y -qq osslsigncode
+    else
+      echo "osslsigncode is not installed and neither root nor sudo is available" >&2
+      exit 1
+    fi
+  fi
+  osslsigncode sign \
+    -pkcs12 "${PFX}" \
+    -pass "${SIGN_PFX_PASS}" \
+    -n "${SIGN_PRODUCT_NAME}" \
+    -h sha256 \
+    -ts "${SIGN_TS_URL}" \
+    -in "bin/${OUT}" \
+    -out "bin/${OUT}.signed"
+  mv -f "bin/${OUT}.signed" "bin/${OUT}"
+  echo "    signed ${OUT}"
+fi
+
 (cd bin && sha256sum "${OUT}" > SHA256SUMS.txt)
 
 echo "==> Packaging zip"

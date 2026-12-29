@@ -1,8 +1,10 @@
 package clients
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"golang.org/x/sys/windows/registry"
@@ -30,7 +32,7 @@ func scanRegistry(client Client) []registryHit {
 	var hits []registryHit
 	for _, root := range registryRoots() {
 		for _, base := range uninstallKeys {
-			key, err := registry.OpenKey(root, base, registry.QUERY_VALUE)
+			key, err := registry.OpenKey(root, base, registry.QUERY_VALUE|registry.ENUMERATE_SUB_KEYS)
 			if err != nil {
 				continue
 			}
@@ -52,6 +54,9 @@ func scanRegistry(client Client) []registryHit {
 				_ = subKey.Close()
 				if !matchesAny(display, client.RegistryNames) {
 					continue
+				}
+				if install == "" {
+					install = iconInstallDir(icon)
 				}
 				exePath := extractExePath(icon)
 				if exePath == "" {
@@ -106,6 +111,26 @@ func extractExePath(raw string) string {
 	return path
 }
 
+// iconInstallDir derives an install directory from a DisplayIcon value that
+// points at an icon file (Electron-style installers rarely write
+// InstallLocation). Values that already point at an executable are left to
+// extractExePath.
+func iconInstallDir(raw string) string {
+	raw = strings.Trim(strings.TrimSpace(raw), `"`)
+	if raw == "" || strings.Contains(raw, "://") || strings.Contains(strings.ToLower(raw), ".exe") {
+		return ""
+	}
+	idx := strings.LastIndex(raw, `\`)
+	if idx <= 0 {
+		return ""
+	}
+	dir := strings.Trim(strings.TrimSpace(raw[:idx]), `"`)
+	if dir == "" || !filepath.IsAbs(dir) {
+		return ""
+	}
+	return filepath.Clean(dir)
+}
+
 func matchesAny(value string, needles []string) bool {
 	if value == "" {
 		return false
@@ -126,15 +151,55 @@ func probeVersion(exe string) string {
 	return ""
 }
 
-// probeClientVersion uses the executable's file version first and falls back
-// to `--version` for CLI clients installed through shims without version
-// resources (Codex needs the version to choose its wire protocol).
-func probeClientVersion(clientID, exe string) string {
+// registryVersionForExe returns the installer-registered version for exactly
+// this executable's install, falling back to the executable's file version.
+// Electron clients often carry a framework file version (0.4.4) while their
+// user-facing version (0.6.8) lives in the uninstall entry.
+func registryVersionForExe(client Client, exe string) string {
+	if strings.TrimSpace(exe) == "" {
+		return ""
+	}
+	exeClean := filepath.Clean(exe)
+	exeDir := strings.ToLower(filepath.Dir(exeClean))
+	for _, hit := range scanRegistry(client) {
+		version := strings.TrimSpace(hit.DisplayVersion)
+		if version == "" {
+			continue
+		}
+		if hit.ExePath != "" {
+			hitExe := filepath.Clean(hit.ExePath)
+			if strings.EqualFold(hitExe, exeClean) || strings.EqualFold(filepath.Dir(hitExe), exeDir) {
+				return version
+			}
+		}
+		if hit.InstallLocation != "" && strings.EqualFold(filepath.Clean(hit.InstallLocation), exeDir) {
+			return version
+		}
+	}
+	return ""
+}
+
+// probeClientVersion prefers versioned-layout metadata for WorkBuddy, then
+// the installer-registered version, then the executable's file version, and
+// finally `--version` for CLI clients installed through shims without version
+// resources (Codex also needs the version to choose its wire protocol).
+func probeClientVersion(client Client, exe string) string {
+	if client.ID == "workbuddy" {
+		if version := workBuddyVersionedVersion(exe); version != "" {
+			return version
+		}
+	}
+	if version := registryVersionForExe(client, exe); version != "" {
+		return version
+	}
 	if version := probeVersion(exe); version != "" {
 		return version
 	}
-	if clientID == "codex-cli" {
+	if client.ID == "codex-cli" {
 		return codexconf.ProbeVersion(exe)
+	}
+	if client.Edition == "cli" || client.ID == "continue" {
+		return probeCommandVersion(exe)
 	}
 	return ""
 }
@@ -178,4 +243,183 @@ func CandidatePaths(client Client) []string {
 		}
 	}
 	return append(out, direct...)
+}
+
+// pathSearchDirs returns directories searched for command shims. It merges the
+// process PATH with the persisted user/machine PATH values, because GUI apps
+// launched before a PATH change keep the stale environment, plus the usual
+// npm/pnpm global locations.
+func pathSearchDirs() []string {
+	var dirs []string
+	dirs = append(dirs, filepath.SplitList(os.Getenv("PATH"))...)
+	for _, value := range persistedPathValues() {
+		dirs = append(dirs, filepath.SplitList(value)...)
+	}
+	var extras []string
+	if appData := os.Getenv("APPDATA"); appData != "" {
+		extras = append(extras, filepath.Join(appData, "npm"))
+	}
+	if localAppData := os.Getenv("LOCALAPPDATA"); localAppData != "" {
+		extras = append(extras, filepath.Join(localAppData, "pnpm"))
+	}
+	extras = append(extras, os.Getenv("PNPM_HOME"), npmrcPrefix())
+	for _, extra := range extras {
+		dirs = append(dirs, extra)
+	}
+	seen := make(map[string]bool, len(dirs))
+	out := make([]string, 0, len(dirs))
+	for _, dir := range dirs {
+		dir = strings.Trim(strings.TrimSpace(ExpandPath(dir)), `"`)
+		if dir == "" || seen[strings.ToLower(dir)] {
+			continue
+		}
+		seen[strings.ToLower(dir)] = true
+		out = append(out, dir)
+	}
+	return out
+}
+
+// persistedPathValues reads the user and machine PATH stored in the registry.
+// It is a variable so tests can isolate themselves from the host PATH.
+var persistedPathValues = func() []string {
+	return []string{
+		persistedPath(registry.CURRENT_USER, `Environment`),
+		persistedPath(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Control\Session Manager\Environment`),
+	}
+}
+
+func persistedPath(root registry.Key, subkey string) string {
+	key, err := registry.OpenKey(root, subkey, registry.QUERY_VALUE)
+	if err != nil {
+		return ""
+	}
+	defer key.Close()
+	value, _, err := key.GetStringValue("Path")
+	if err != nil {
+		return ""
+	}
+	return ExpandPath(value)
+}
+
+// npmrcPrefix reads `prefix=` from the user's .npmrc so npm global installs
+// with a custom prefix are found even when that directory is not on PATH.
+func npmrcPrefix() string {
+	home := os.Getenv("USERPROFILE")
+	if home == "" {
+		return ""
+	}
+	data, err := os.ReadFile(filepath.Join(home, ".npmrc"))
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+			continue
+		}
+		key, value, ok := strings.Cut(line, "=")
+		if !ok || strings.TrimSpace(strings.ToLower(key)) != "prefix" {
+			continue
+		}
+		return strings.Trim(strings.TrimSpace(value), `"`)
+	}
+	return ""
+}
+
+// findInDirs resolves a command name the way Windows shells do: exact name
+// first, then each PATHEXT extension. Plain extensionless shims are skipped.
+func findInDirs(name string, dirs []string) string {
+	exts := []string{""}
+	if filepath.Ext(name) == "" {
+		exts = executableExtensions()
+	}
+	for _, dir := range dirs {
+		if dir == "" {
+			continue
+		}
+		for _, ext := range exts {
+			path := filepath.Join(dir, name+ext)
+			if st, err := os.Stat(path); err == nil && !st.IsDir() {
+				return path
+			}
+		}
+	}
+	return ""
+}
+
+func executableExtensions() []string {
+	pathext := os.Getenv("PATHEXT")
+	if pathext == "" {
+		pathext = ".COM;.EXE;.BAT;.CMD"
+	}
+	var exts []string
+	for _, ext := range strings.Split(pathext, ";") {
+		ext = strings.TrimSpace(ext)
+		if ext == "" {
+			continue
+		}
+		exts = append(exts, strings.ToLower(ext))
+	}
+	return exts
+}
+
+// workBuddyVersionedVersion reads the active versioned layout under
+// <install>/versions/<version>/resources/install-manifest.json. WorkBuddy's
+// uninstall registry entry can lag behind the versioned runtime it launches.
+func workBuddyVersionedVersion(exe string) string {
+	versionsDir := filepath.Join(filepath.Dir(exe), "versions")
+	entries, err := os.ReadDir(versionsDir)
+	if err != nil {
+		return ""
+	}
+	best := ""
+	for _, entry := range entries {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		candidate := entry.Name()
+		manifest := filepath.Join(versionsDir, entry.Name(), "resources", "install-manifest.json")
+		if data, err := os.ReadFile(manifest); err == nil {
+			var m struct {
+				AppVersion string `json:"appVersion"`
+			}
+			if json.Unmarshal(data, &m) == nil && strings.TrimSpace(m.AppVersion) != "" {
+				candidate = strings.TrimSpace(m.AppVersion)
+			}
+		}
+		if best == "" || compareVersionLoose(candidate, best) > 0 {
+			best = candidate
+		}
+	}
+	return best
+}
+
+func compareVersionLoose(a, b string) int {
+	parse := func(raw string) []int {
+		raw = strings.TrimPrefix(strings.TrimSpace(raw), "v")
+		parts := strings.Split(raw, ".")
+		out := make([]int, len(parts))
+		for i, part := range parts {
+			n, _ := strconv.Atoi(part)
+			out[i] = n
+		}
+		return out
+	}
+	pa, pb := parse(a), parse(b)
+	for i := 0; i < len(pa) || i < len(pb); i++ {
+		var va, vb int
+		if i < len(pa) {
+			va = pa[i]
+		}
+		if i < len(pb) {
+			vb = pb[i]
+		}
+		if va > vb {
+			return 1
+		}
+		if va < vb {
+			return -1
+		}
+	}
+	return 0
 }
