@@ -32,6 +32,7 @@ Claude Desktop 通过官方第三方推理模式接入：写入 `%LOCALAPPDATA%\
 ## 自动更新
 
 - 更新源为 Gitee Releases：公开仓库为 [mintforge/ai-client-configurator](https://gitee.com/mintforge/ai-client-configurator)，更新源路径在 `internal/updater/config.go` 的 `RepoPath`。
+- GitHub 镜像仓库：[ChrisMinds/ai-client-configurator](https://github.com/ChrisMinds/ai-client-configurator)，代码与发行版同步发布；应用内自动更新仍以 Gitee 为准，GitHub 发行版用于手动下载。
 - 启动时静默检查一次，右上角「检查更新」可手动检查；发现新版本后弹层展示版本号与更新说明。
 - 自动更新流程：下载 `AI-Client-Configurator-V<版本>.exe` → 用发行版附件 `SHA256SUMS.txt` 校验 SHA-256 → 提示重启并自动替换 exe 后重新启动。
 - 如果 exe 所在目录没有写入权限、或发行版缺少 exe / 校验文件，会自动回退为打开 Gitee 发行版页面手动下载。
@@ -99,6 +100,6 @@ go test ./...
 
 产物为单文件 exe，无需安装。项目根目录的 `rsrc_windows_amd64.syso` 内嵌了任务栏与窗口图标（`build/windows/icon.ico`，资源组 ID 3，与 Wails 约定一致），重新生成后需随源码一起保留。
 
-云端构建使用 Gitee Go：`.workflow/build.yml` 在推送 `main` 时校验构建，`.workflow/release.yml` 在推送 `V*` tag 时由 `scripts/ci-build.sh` 交叉编译并自动发布 Gitee 发行版（exe、`SHA256SUMS.txt`、zip）。
+云端构建同时使用 Gitee Go 与 GitHub Actions：Gitee Go 的 `.workflow/build.yml` 在推送 `main` 时校验构建，`.workflow/release.yml` 在推送 `V*` tag 时由 `scripts/ci-build.sh` 交叉编译并自动发布 Gitee 发行版；GitHub Actions 的 `.github/workflows/build.yml` 在推送 `main` 时校验构建，`.github/workflows/release.yml` 在推送 `V*` tag 时自动创建 GitHub Release，产物同为 exe、`SHA256SUMS.txt`、zip。
 
 可选代码签名：`scripts/ci-build.sh` 编译完 exe 后检查签名变量，设置 `SIGN_PFX_BASE64`（PFX 证书文件的 Base64）或 `SIGN_PFX_PATH`（本地证书路径）且设置 `SIGN_PFX_PASSWORD`（证书密码）时，用 `osslsigncode` 做 SHA-256 签名并打时间戳（可用 `SIGN_TIMESTAMP_URL` 覆盖，默认 `http://timestamp.digicert.com`；`SIGN_PRODUCT_NAME` 默认 `AI Client Configurator`）；未设置时跳过，构建、哈希、zip 与自动更新流程不变。

@@ -1,0 +1,54 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'V*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing V* tag to publish (e.g. V0.9.8)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.7'
+          cache: true
+
+      - name: Build Windows package
+        env:
+          SIGN_PFX_BASE64: ${{ secrets.SIGN_PFX_BASE64 }}
+          SIGN_PFX_PASSWORD: ${{ secrets.SIGN_PFX_PASSWORD }}
+          SIGN_TIMESTAMP_URL: ${{ vars.SIGN_TIMESTAMP_URL }}
+        run: bash scripts/ci-build.sh
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG_INPUT: ${{ inputs.tag }}
+        run: |
+          TAG="${RELEASE_TAG_INPUT:-${GITHUB_REF_NAME}}"
+          NOTES="release-notes/${TAG}.md"
+          if [ ! -f "${NOTES}" ]; then
+            echo "missing release notes: ${NOTES}" >&2
+            exit 1
+          fi
+          gh release create "${TAG}" \
+            "bin/AI-Client-Configurator-${TAG}.exe" \
+            "bin/AI-Client-Configurator-${TAG}-win64.zip" \
+            "bin/SHA256SUMS.txt" \
+            --title "${TAG}" \
+            --notes-file "${NOTES}" \
+            --verify-tag

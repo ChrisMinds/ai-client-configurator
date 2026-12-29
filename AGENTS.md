@@ -51,6 +51,13 @@
 - 版本号从 `internal/app/app.go` 的 `Version` 读取；发版前需提交 `release-notes/V<版本>.md`，`release.yml` 通过 `release-notes/${RELEASE_TAG}.md` 作为发行版说明（Release 插件从仓库 commit 读取文件，不读构建产物里的临时文件）。
 - 流水线通过 `GITEE_PARAMS` 把算出的 `RELEASE_TAG` 传给 Release 阶段。
 
+## GitHub 镜像与双推送
+- GitHub 镜像仓库：`https://github.com/ChrisMinds/ai-client-configurator`（账号 `ChrisMinds`，公开，默认分支 `main`）。应用内自动更新仍只认 Gitee，GitHub 只作代码与发行版镜像。
+- 本地远端：`gitee` = `git@gitee.com:mintforge/ai-client-configurator.git`（SSH 密钥 `~/.ssh/id_ed25519_gitee`，`~/.ssh/config` 已配置 `Host gitee.com`）；`github` = `https://ChrisMinds@github.com/ChrisMinds/ai-client-configurator.git`（PAT 存在 Windows 凭据管理器，用户名 `ChrisMinds`，需 `repo`、`workflow` scope）；`publish` 同时推送两个仓库。`origin` 仍是旧 CNB 仓库，绝不推送。
+- 发版：在 `release` 分支提交（新提交身份用 `ChrisMinds <375048039+ChrisMinds@users.noreply.github.com>`，不修改 git config），`git push publish release:main`，再打 tag 并 `git push publish V<版本>`；Gitee Go 与 GitHub Actions 各自构建并创建发行版，发版前同样先提交 `release-notes/V<版本>.md`。
+- GitHub Actions：`.github/workflows/release.yml` 在 `V*` tag 触发，执行 `scripts/ci-build.sh` 后用 `gh release create` 上传 exe、zip、`SHA256SUMS.txt`；`.github/workflows/build.yml` 在推送 `main` 时仅构建校验。可选代码签名对应 GitHub secrets `SIGN_PFX_BASE64` / `SIGN_PFX_PASSWORD` 与变量 `SIGN_TIMESTAMP_URL`，未配置则跳过。
+- `scripts/ci-build.sh` 两端共用：检测到已装 1.26.7 时复用（GitHub Actions 的 setup-go），否则下载到 `RUNNER_TEMP`（Gitee Go）；仅在设置 `GITEE_PARAMS` 时写入 `RELEASE_TAG`。
+
 ## 开源发布前检查
 - 仓库文件与对外代码中不得出现其他项目名称、内部代号、个人目录/用户名、真实 API Key、Token、Cookie 或生产数据。
 - 本地 git 历史与 remote 中可能残留旧项目名/内部交接文档；对外发布必须使用干净历史（重新初始化或 orphan 分支的首个提交），不要把旧提交推送到公开仓库。

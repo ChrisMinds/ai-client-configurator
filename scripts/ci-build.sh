@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Shared Gitee Go build script: installs Go 1.26.x, runs tests and
-# cross-compiles the Windows executable with no local build paths embedded.
+# Shared Gitee Go / GitHub Actions build script: installs Go 1.26.x when the
+# runner has no matching toolchain, runs tests and cross-compiles the Windows
+# executable with no local build paths embedded.
 set -euo pipefail
 
 GO_VERSION="${GO_VERSION:-1.26.7}"
@@ -8,21 +9,25 @@ GO_TARBALL="go${GO_VERSION}.linux-amd64.tar.gz"
 GOROOT_DIR="${RUNNER_TEMP:-/tmp}/go-${GO_VERSION}"
 
 echo "==> Workspace: $(pwd)"
-if [ ! -x "${GOROOT_DIR}/bin/go" ]; then
-  echo "==> Downloading Go ${GO_VERSION}"
-  TMP_TAR="/tmp/${GO_TARBALL}"
-  if command -v curl >/dev/null 2>&1; then
-    curl -fsSL "https://mirrors.aliyun.com/golang/${GO_TARBALL}" -o "${TMP_TAR}"
-  else
-    wget -q "https://mirrors.aliyun.com/golang/${GO_TARBALL}" -O "${TMP_TAR}"
+if command -v go >/dev/null 2>&1 && go version | grep -q " go${GO_VERSION} "; then
+  echo "==> Using preinstalled $(go version)"
+else
+  if [ ! -x "${GOROOT_DIR}/bin/go" ]; then
+    echo "==> Downloading Go ${GO_VERSION}"
+    TMP_TAR="/tmp/${GO_TARBALL}"
+    if command -v curl >/dev/null 2>&1; then
+      curl -fsSL "https://mirrors.aliyun.com/golang/${GO_TARBALL}" -o "${TMP_TAR}"
+    else
+      wget -q "https://mirrors.aliyun.com/golang/${GO_TARBALL}" -O "${TMP_TAR}"
+    fi
+    mkdir -p "${GOROOT_DIR}"
+    tar -C "${GOROOT_DIR}" --strip-components=1 -xzf "${TMP_TAR}"
+    rm -f "${TMP_TAR}"
   fi
-  mkdir -p "${GOROOT_DIR}"
-  tar -C "${GOROOT_DIR}" --strip-components=1 -xzf "${TMP_TAR}"
-  rm -f "${TMP_TAR}"
+  export GOROOT="${GOROOT_DIR}"
+  export PATH="${GOROOT}/bin:${PATH}"
 fi
 
-export GOROOT="${GOROOT_DIR}"
-export PATH="${GOROOT}/bin:${PATH}"
 export GOPROXY="${GOPROXY:-https://goproxy.cn,direct}"
 export GOSUMDB="${GOSUMDB:-off}"
 export GOCACHE="${PWD}/.gocache"
@@ -32,7 +37,7 @@ export GOFLAGS=""
 go version
 
 echo "==> Compiling tests for Windows (Linux runner only compiles them)"
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go test -exec=/bin/true ./......
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go test -exec=/bin/true ./...
 
 VERSION="$(sed -n 's/^const Version = "\([^"]*\)"/\1/p' internal/app/app.go | head -n 1)"
 if [ -z "${VERSION}" ]; then
@@ -122,9 +127,10 @@ else
   } > bin/RELEASE_NOTES.md
 fi
 
-# Export the computed tag as a pipeline-level parameter for the release stage.
-PARAMS_FILE="${GITEE_PARAMS:-GITEE_PARAMS}"
-echo "RELEASE_TAG=${TAG}" >> "${PARAMS_FILE}"
+# Export the computed tag for the Gitee Go release stage.
+if [ -n "${GITEE_PARAMS:-}" ]; then
+  echo "RELEASE_TAG=${TAG}" >> "${GITEE_PARAMS}"
+fi
 
 echo "==> Artifacts"
 ls -la bin
