@@ -17,6 +17,7 @@ import (
 	"ai-client-configurator/internal/codexconf"
 	"ai-client-configurator/internal/continueconf"
 	"ai-client-configurator/internal/filetx"
+	"ai-client-configurator/internal/pageauto"
 	"ai-client-configurator/internal/settings"
 	"ai-client-configurator/internal/updater"
 	"ai-client-configurator/internal/upstream"
@@ -27,7 +28,7 @@ import (
 
 // Version is the application version shown in the UI, window title and
 // Windows file properties.
-const Version = "0.9.6"
+const Version = "0.9.7"
 
 // App is the object Wails binds to the frontend. Endpoint is the
 // user-supplied OpenAI-compatible gateway; the tool ships without a default.
@@ -225,8 +226,9 @@ type ClientStatus struct {
 	Status       clients.InstallStatus `json:"status"`
 	Running      bool                  `json:"running"`
 	Support      clients.SupportLevel  `json:"support"`
-	Reasons      []string              `json:"reasons"`
-	Writable     bool                  `json:"writable"`
+	Reasons           []string             `json:"reasons"`
+	Writable          bool                 `json:"writable"`
+	UIAutomationReady bool                 `json:"ui_automation_ready,omitempty"`
 }
 
 type ModelsResult struct {
@@ -399,18 +401,20 @@ func clientConfigPath(client clients.Client) (string, error) {
 func (a *App) Scan() []ClientStatus {
 	var out []ClientStatus
 	for _, d := range clients.DetectAll(a.Endpoint) {
+		uiReady := d.Client.ConfigMode == "ui-automation" && d.Installed && pageauto.Supports(d.Client.ID, d.Version)
 		out = append(out, ClientStatus{
-			Client:       d.Client,
-			Installed:    d.Installed,
-			Version:      d.Version,
-			VersionMatch: d.VersionMatch,
-			ExePath:      d.ExePath,
-			ConfigDir:    d.ConfigDir,
-			Status:       d.Status,
-			Running:      d.Running,
-			Support:      d.Client.Support,
-			Reasons:      d.Reasons,
-			Writable:     d.Client.Support == clients.SupportAutomatic,
+			Client:            d.Client,
+			Installed:         d.Installed,
+			Version:           d.Version,
+			VersionMatch:      d.VersionMatch,
+			ExePath:           d.ExePath,
+			ConfigDir:         d.ConfigDir,
+			Status:            d.Status,
+			Running:           d.Running,
+			Support:           d.Client.Support,
+			Reasons:           d.Reasons,
+			Writable:          d.Client.Support == clients.SupportAutomatic || uiReady,
+			UIAutomationReady: uiReady,
 		})
 	}
 	return out
@@ -477,6 +481,9 @@ func (a *App) configureOne(req ConfigureRequest) ConfigureResult {
 			return base
 		}
 		endpoint = parsed
+	}
+	if client.ConfigMode == "ui-automation" {
+		return a.configurePageAutomation(req, client, endpoint)
 	}
 	if client.Support != clients.SupportAutomatic {
 		base.Status = "skipped"
@@ -620,6 +627,90 @@ func (a *App) configureOne(req ConfigureRequest) ConfigureResult {
 	}
 	base.Status = "configured"
 	return base
+}
+
+func (a *App) configurePageAutomation(req ConfigureRequest, client clients.Client, endpoint adapter.Endpoint) ConfigureResult {
+	base := ConfigureResult{
+		ClientID:    client.ID,
+		DisplayName: client.DisplayName,
+		Action:      "page-automation",
+	}
+	if !endpoint.Valid() {
+		base.Status = "skipped"
+		base.Reason = "请先设置上游 Base URL"
+		return base
+	}
+	models := requestModelIDs(req)
+	if len(models) == 0 {
+		base.Status = "skipped"
+		base.Reason = "未选择模型"
+		return base
+	}
+	key := upstream.NormalizeKey(req.APIKey)
+	if key == "" {
+		base.Status = "skipped"
+		base.Reason = "未输入 API Key"
+		return base
+	}
+	detection := clients.Detect(client, endpoint)
+	if !detection.Installed {
+		base.Status = "skipped"
+		base.Reason = "未检测到客户端安装"
+		return base
+	}
+	if detection.Running {
+		base.Status = "skipped"
+		base.Reason = "客户端正在运行，请关闭后重试"
+		return base
+	}
+	if _, ok := pageauto.PlanFor(client.ID, detection.Version); !ok {
+		base.Status = "skipped"
+		base.Reason = fmt.Sprintf("当前版本 %s 未登记页面自动化配方（已支持 %s），请按配置引导手动添加",
+			versionLabel(detection.Version), strings.Join(pageauto.SupportedVersions(client.ID), " / "))
+		return base
+	}
+	allowed, err := a.allowedModelsForKey(key, endpoint)
+	if err != nil {
+		base.Status = "skipped"
+		base.Reason = err.Error()
+		return base
+	}
+	for _, modelID := range models {
+		if !allowed[strings.ToLower(modelID)] {
+			base.Status = "skipped"
+			base.Reason = fmt.Sprintf("所选模型 %s 对该 Key 不可用", modelID)
+			return base
+		}
+	}
+	res, err := pageauto.Configure(a.context(), pageauto.Options{
+		ClientID: client.ID,
+		Version:  detection.Version,
+		ExePath:  detection.ExePath,
+		BaseURL:  endpoint.BaseV1,
+		APIKey:   key,
+		ModelID:  models[0],
+		Timeout:  2 * time.Minute,
+	})
+	if err != nil {
+		base.Status = "failed"
+		base.Reason = fmt.Sprintf("页面自动化失败：%v", err)
+		return base
+	}
+	note := ""
+	if len(models) > 1 {
+		note = fmt.Sprintf("；仅添加默认模型 %s，其余 %d 个模型需在 Trae 界面手动添加", models[0], len(models)-1)
+	}
+	base.Status = "configured"
+	base.Reason = fmt.Sprintf("已通过页面自动化添加/更新自定义模型「%s」并完成连通性测试%s", res.DisplayName, note)
+	return base
+}
+
+func versionLabel(version string) string {
+	version = strings.TrimSpace(version)
+	if version == "" {
+		return "未识别"
+	}
+	return "v" + version
 }
 
 func findClient(id string) (clients.Client, bool) {

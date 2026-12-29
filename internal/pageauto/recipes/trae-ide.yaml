@@ -1,0 +1,177 @@
+# Trae IDE 页面自动化配方。
+#
+# 版本规则：只对 versions 中精确登记的版本运行；其它版本直接回退手动引导。
+# 复用规则：
+#   1. 新版本界面流程和选择器完全没变：在 recipes 下新增一项，extends 到同一个基配方即可。
+#   2. 只有个别步骤变化：extends 基配方，并在 overrides 里只覆盖发生变化的步骤。
+#   3. 不要再抄整份步骤；共用步骤放在 steps 里，由流程按步骤 ID 引用。
+client_id: trae-ide
+# Trae 列表里显示的模型名称；模型 ID 作为占位符自动拼入，保证每个模型对应独立条目。
+display_name_template: "AI 客户端配置器 · {model_id}"
+
+steps:
+  open-settings:
+    action: ensure-settings
+
+  open-models:
+    action: click-text
+    selector: "li.settings-sidebar-menu-item"
+    text: "模型"
+    exact: true
+
+  wait-models-page:
+    action: wait
+    until: exists
+    selector: "table.icd-accordion-table tbody tr"
+    timeout_ms: 10000
+    delay_ms: 400
+
+  upsert-model:
+    action: branch
+    exists:
+      selector: "span.model-name-content"
+      text: "{display_name}"
+    then:
+      - click-edit-row
+      - wait-edit-dialog
+      - fill-url
+      - fill-key
+      - fill-name
+      - submit-form
+      - wait-saved
+      - verify-row
+    else:
+      - open-add-dialog
+      - wait-add-dialog
+      - choose-custom
+      - wait-custom-form
+      - fill-url
+      - fill-model-id
+      - dismiss-model-suggestions
+      - fill-key
+      - fill-name
+      - submit-form
+      - wait-saved
+      - verify-row
+
+  click-edit-row:
+    action: click-in-row
+    row_selector: "tr"
+    text_selector: "span.model-name-content"
+    text: "{display_name}"
+    target_selector: ".codicon-icube-Edit"
+
+  wait-edit-dialog:
+    action: wait
+    until: exists
+    selector: ".add-model-dialog"
+    timeout_ms: 10000
+
+  open-add-dialog:
+    action: click-text
+    selector: "button"
+    text: "添加模型"
+    exact: true
+    not_within: ".add-model-dialog"
+
+  wait-add-dialog:
+    action: wait
+    until: exists
+    selector: ".add-model-dialog"
+    timeout_ms: 10000
+
+  choose-custom:
+    action: click-text
+    selector: ".add-model-dialog div"
+    text: "自定义模型"
+    exact: true
+
+  wait-custom-form:
+    action: wait
+    until: exists
+    selector: ".add-model-dialog input[placeholder^='例如 https://api.openai.com']"
+    timeout_ms: 10000
+
+  fill-url:
+    action: fill
+    selector: ".add-model-dialog input[placeholder^='例如 https://api.openai.com']"
+    value: "{base_url}"
+    delay_ms: 150
+
+  fill-model-id:
+    action: fill
+    selector: ".add-model-dialog input.amsf-display-input, .add-model-dialog input[placeholder='输入模型 ID']"
+    value: "{model_id}"
+    delay_ms: 500
+
+  dismiss-model-suggestions:
+    action: click
+    selector: ".add-model-dialog .icd-modal-title"
+    delay_ms: 250
+
+  fill-key:
+    action: fill
+    selector: ".add-model-dialog input[type='password']"
+    value: "{api_key}"
+    delay_ms: 150
+
+  fill-name:
+    action: fill
+    selector: ".add-model-dialog input[placeholder='请输入模型展示名称']"
+    value: "{display_name}"
+    delay_ms: 300
+
+  submit-form:
+    action: click
+    selector: ".add-model-dialog button.add-model-connect-button"
+    wait_enabled_ms: 5000
+    delay_ms: 300
+
+  wait-saved:
+    action: wait
+    until: gone
+    selector: ".add-model-dialog"
+    timeout_ms: 60000
+
+  verify-row:
+    action: wait
+    until: text
+    selector: "span.model-name-content"
+    text: "{display_name}"
+    exact: true
+    timeout_ms: 15000
+
+recipes:
+  # 共享基配方：不登记版本，只被具体版本继承。
+  trae-desktop-v1:
+    flow:
+      - open-settings
+      - open-models
+      - wait-models-page
+      - upsert-model
+
+  # 国际版 TRAE 3.6.38。
+  "3.6.38":
+    versions: ["3.6.38"]
+    extends: trae-desktop-v1
+
+  # 国内版 Trae CN 3.4.46，DOM 与操作流程同基配方。
+  "3.4.46":
+    versions: ["3.4.46"]
+    extends: trae-desktop-v1
+
+  # 示例：新版本界面未变时只需增加：
+  # "3.7.0":
+  #   versions: ["3.7.0"]
+  #   extends: trae-desktop-v1
+  #
+  # 示例：新版本只有某个步骤变化时只覆盖该步骤：
+  # "3.7.1":
+  #   versions: ["3.7.1"]
+  #   extends: trae-desktop-v1
+  #   overrides:
+  #     open-models:
+  #       action: click-text
+  #       selector: "li.settings-sidebar-menu-item"
+  #       text: "模型"
+  #       exact: true

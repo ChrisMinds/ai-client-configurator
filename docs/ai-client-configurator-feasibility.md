@@ -498,7 +498,7 @@ Content-Type: application/json
 | WorkBuddy 5.11.3 | 已确认使用 `%USERPROFILE%\.workbuddy\models.json`，自定义模型字段和保存逻辑已在本机验证 | A：首个自动配置适配器 |
 | Qoder CLI | 实测 1.2.7：官方 BYOK 需登录后通过 `/model` 的 Custom 向导添加，支持自定义 API URL；文档明确不要手工配置 `settings.json` | B：不直接写文件；显示官方向导步骤 |
 | Qoder 桌面端（原 Qoder IDE） | 不支持自定义第三方模型；UI 自动化方案已移除 | 不纳入支持列表 |
-| Trae IDE（国际版 3.6.38 / CN 3.4.46） | 实测界面支持 Settings → Models → Add Model → Custom Model（API 格式、自定义 URL、模型 ID、Key）；配置由账号服务端同步，无公开本地文件契约 | C：检测与手动引导 |
+| Trae IDE（国际版 3.6.38 / CN 3.4.46） | 实测界面支持 Settings → Models → Add Model → Custom Model（API 格式、自定义 URL、模型 ID、Key）；配置由账号服务端同步，无公开本地文件契约 | B：仅对配方登记版本做 CDP 页面自动化，其它版本回退手动引导 |
 
 这意味着多客户端架构从第一版就存在，但自动配置适配器按验证结果逐个启用。这样比一次性宣称支持三个客户端更安全，也减少客户配置失败后的支持成本。
 

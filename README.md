@@ -1,6 +1,6 @@
 # AI 客户端配置器
 
-当前版本：V0.9.6
+当前版本：V0.9.7
 
 Windows 桌面工具（Go + Wails v2）：扫描本机已安装的 AI 编码客户端，把一个 OpenAI 兼容的第三方模型接口一键写入它们的配置。工具不绑定任何模型服务商，上游地址由使用者填写。
 
@@ -14,11 +14,11 @@ Windows 桌面工具（Go + Wails v2）：扫描本机已安装的 AI 编码客�
 | Aider | A 自动 | 0.86.2 | `~/.aider.conf.yml`（`openai/` 前缀三键） |
 | Continue | A 自动 | 1.5.47 | `~/.continue/config.yaml`（roles=[chat,edit,apply]；支持 CLI `cn` 与 IDE 扩展） |
 | Qoder CLI | B 辅助 | 未记录 | 引导走官方 `/model` 的 Custom 向导（支持自定义 API URL） |
-| Trae IDE | C 手动 | 未记录 | 检测与官方文档链接（含 CN 版）；界面支持 Custom Model 自定义 API 地址，需手动添加 |
+| Trae IDE | B 辅助（页面自动化） | 3.6.38 / 3.4.46 | 仅对配方登记版本：关闭 Trae 后由工具带调试端口启动，在「设置 → 模型」自动添加/更新自定义模型；未登记版本回退手动引导 |
 
 「已验证版本」是适配器做过真机验收的基线版本，定义在 `internal/clients/registry.go` 的 `VerifiedVersion`。用户安装版本与基线不一致时，界面会显示黄色「版本未验证」徽标（悬停可看当前版本与基线）并在检测原因中说明，但 A 级文件适配器仍按基线契约尝试写入。客户端新版本适配完成后更新 `VerifiedVersion` 与上表即可。
 
-说明：Qoder 桌面端（Qoder IDE）不支持自定义第三方模型，已从支持列表移除；Trae SOLO 已更名 TraeWork 并合并入全新的 TRAE（即 Trae IDE 条目），不再单独列出。Qoder CLI 实测 1.2.7、Trae IDE 实测 3.6.38（国际版）/ 3.4.46（CN）：两者都支持自定义 OpenAI 兼容端点，但分别需要登录后走 `/model` 向导或在界面中添加，且配置由客户端账号服务同步，没有可安全写入的公开本地配置文件，因此只提供检测与手动引导。
+说明：Qoder 桌面端（Qoder IDE）不支持自定义第三方模型，已从支持列表移除；Trae SOLO 已更名 TraeWork 并合并入全新的 TRAE（即 Trae IDE 条目），不再单独列出。Qoder CLI 实测 1.2.7，BYOK 需登录后走 `/model` 的 Custom 向导，保留 B 级文字引导。Trae IDE 实测 3.6.38（国际版）与 3.4.46（CN），对这两个版本开放 B 级页面自动化：工具带 `--remote-debugging-port` 启动 Trae，通过 CDP 在「设置 → 模型」添加或更新自定义模型「AI 客户端配置器 · 模型 ID」并完成连通性测试，完成后自动关闭 Trae；未登记版本自动回退到手动配置引导。定制的模型条目保存在 Trae 账号服务端，不写入本地配置文件。
 
 ## 使用方式
 
@@ -42,7 +42,7 @@ Windows 桌面工具（Go + Wails v2）：扫描本机已安装的 AI 编码客�
 - 消除提示（推荐）：下载后先对压缩包右键 → 属性 → 勾选「解除锁定」→ 确定，再解压；若已解压，可对 exe 右键 → 属性 → 勾选「解除锁定」，或在 PowerShell 中执行：
 
 ```powershell
-Unblock-File -Path .\AI-Client-Configurator-V0.9.6.exe
+Unblock-File -Path .\AI-Client-Configurator-V0.9.7.exe
 ```
 
 每个新版本的 exe 哈希不同，升级后需要重新解除锁定。
@@ -50,10 +50,10 @@ Unblock-File -Path .\AI-Client-Configurator-V0.9.6.exe
 校验下载文件是否完整、未被篡改，可与发行版附件 `SHA256SUMS.txt` 对照：
 
 ```powershell
-Get-FileHash .\AI-Client-Configurator-V0.9.6.exe -Algorithm SHA256
+Get-FileHash .\AI-Client-Configurator-V0.9.7.exe -Algorithm SHA256
 ```
 
-输出哈希应与 `SHA256SUMS.txt` 中 `<sha256>  <文件名>` 的 `<sha256>` 一致（大小写不敏感），也可用 `certutil -hashfile .\AI-Client-Configurator-V0.9.6.exe SHA256`。
+输出哈希应与 `SHA256SUMS.txt` 中 `<sha256>  <文件名>` 的 `<sha256>` 一致（大小写不敏感），也可用 `certutil -hashfile .\AI-Client-Configurator-V0.9.7.exe SHA256`。
 
 ## 行为约定
 
@@ -65,6 +65,7 @@ Get-FileHash .\AI-Client-Configurator-V0.9.6.exe -Algorithm SHA256
 - Codex CLI 0.95.0 及更新版本写入 `wire_api = "responses"`，0.94.0 及更早版本根据 `codex --version` 自动写入 `wire_api = "chat"`。
 - 可选输出上限：CLI 支持 `--max-output-tokens=N`（默认不写入，不影响普通用户输出长度）；Claude Code、Continue、Aider 会在指定时写入对应配置，Codex CLI 无该配置项。
 - B/C 级（需手动或辅助配置）客户端卡片提供「配置引导」入口：弹层展示分步操作说明，并自动带入当前 Base URL 与已选默认模型，支持一键复制；「说明」按钮通过系统浏览器打开官方文档。
+- Trae IDE 页面自动化只对 `internal/pageauto/recipes/trae-ide.yaml` 中 `versions` 精确登记的版本运行，配置前需关闭 Trae；配方按步骤拆分，新版本界面未变时只要把版本 `extends` 到共享基配方，局部变化时用 `overrides` 只覆盖变化的步骤；未登记版本自动回退手动引导。
 - 一个客户端失败不影响其他客户端的独立事务，逐项报告结果。
 - 完整设计文档见 [docs/ai-client-configurator-feasibility.md](docs/ai-client-configurator-feasibility.md)。
 
@@ -89,7 +90,7 @@ Get-FileHash .\AI-Client-Configurator-V0.9.6.exe -Algorithm SHA256
 依赖：Go 1.26+（Windows）、WebView2 运行时。
 
 ```bash
-go build -trimpath -buildvcs=false -tags desktop,production -ldflags "-H windowsgui -s -w" -o bin/AI-Client-Configurator-V0.9.6.exe .
+go build -trimpath -buildvcs=false -tags desktop,production -ldflags "-H windowsgui -s -w" -o bin/AI-Client-Configurator-V0.9.7.exe .
 go test ./...
 ```
 

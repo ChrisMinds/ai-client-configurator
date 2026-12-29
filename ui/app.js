@@ -353,7 +353,7 @@ async function scan(options = {}) {
   if (preserveSelection) {
     const writableIds = new Set(
       clients
-        .filter((item) => item.support === 'A' && item.installed && item.status !== 'config_unreadable')
+        .filter((item) => autoCapable(item) && item.installed && item.status !== 'config_unreadable')
         .map((item) => item.client.id)
     );
     prevSelected.forEach((id) => {
@@ -379,6 +379,10 @@ function clientName(id) {
 function clientStateOf(id) {
   if (!clientState[id]) clientState[id] = { key: '', models: [], selected: [] };
   return clientState[id];
+}
+
+function autoCapable(item) {
+  return item.support === 'A' || Boolean(item.ui_automation_ready);
 }
 
 function modelSummary(list, placeholder) {
@@ -490,7 +494,7 @@ function renderClients() {
   box.innerHTML = '';
   clients.forEach((item) => {
     const c = item.client;
-    const writable = item.support === 'A' && item.installed && item.status !== 'config_unreadable';
+    const writable = autoCapable(item) && item.installed && item.status !== 'config_unreadable';
     const card = document.createElement('div');
     card.className = 'client';
     if (writable) {
@@ -524,7 +528,7 @@ function renderClients() {
     const status = document.createElement('div');
     status.className = 'status';
     status.textContent = statusText(item);
-    if (item.installed && item.support === 'A') status.classList.add('ok');
+    if (item.installed && autoCapable(item)) status.classList.add('ok');
     else if (item.installed) status.classList.add('warn');
     else status.classList.add('bad');
     head.appendChild(status);
@@ -547,13 +551,14 @@ function renderClients() {
     let mainText;
     if (!item.installed) {
       mainText = '未检测到安装';
-    } else if (item.support !== 'A') {
+    } else if (item.support !== 'A' && !item.ui_automation_ready) {
       mainText = reasons || '需要手动配置';
     } else if (item.status === 'config_unreadable') {
       mainText = reasons || '配置文件无法读取';
     } else {
       if (item.version) parts.push(`v${item.version}`);
       if (item.running) parts.push('运行中');
+      if (item.ui_automation_ready) parts.push('页面自动化');
       if (item.config_dir) parts.push(item.config_dir);
       mainText = parts.join(' · ') || '未检测到配置目录';
       if (item.status === 'config_pending') mainText += ' · Key 尚未验证';
@@ -658,6 +663,7 @@ function renderClients() {
 
 function statusText(item) {
   if (!item.installed) return '未安装';
+  if (item.ui_automation_ready) return '可页面自动化';
   if (item.support !== 'A') return '需要手动配置';
   if (item.status === 'config_unreadable') return '配置异常';
   if (item.status === 'config_pending') return '已有配置待验证';
@@ -796,7 +802,13 @@ function renderResults(results) {
     title.className = 'title';
     title.textContent = `${r.display_name}：${resultText(r.status)}`;
     div.appendChild(title);
-    if (r.reason) div.title = r.reason;
+    if (r.reason) {
+      div.title = r.reason;
+      const reason = document.createElement('div');
+      reason.className = 'reason';
+      reason.textContent = r.reason;
+      div.appendChild(reason);
+    }
     box.appendChild(div);
   });
 }

@@ -182,8 +182,9 @@ func Registry() []Client {
 			ExeNames:      []string{"trae.exe", "Trae CN.exe"},
 			RegistryNames: []string{"Trae"},
 			ConfigDirs:    []string{`%APPDATA%\Trae`, `%USERPROFILE%\.trae`, `%APPDATA%\Trae CN`, `%USERPROFILE%\.trae-cn`},
-			Support:       SupportBlocked,
-			ConfigMode:    "manual",
+			Support:       SupportAssisted,
+			ConfigMode:    "ui-automation",
+			RequiresClose: true,
 			ManualDoc:     "https://docs.trae.ai/ide/models",
 			Guide: []string{
 				"打开 Trae 后按 Ctrl+, 进入设置（也可从账号菜单进入设置），左侧选择「模型」。",
@@ -193,8 +194,8 @@ func Registry() []Client {
 				"API 密钥粘贴你的 Key，模型 ID 填 {model_id}（可从下拉选择，或选「自定义」后手动输入）。",
 				"模型展示名称可填便于识别的名称，点击「添加模型」；连通性测试通过后自动保存并生效。",
 			},
-			GuideNote: "Trae 的自定义模型保存在账号服务端并同步，不写入本地配置文件；需在 Trae 界面完成添加，本工具只负责检测与步骤引导。",
-			Reason:    "实测 3.6.38（国际版）/ 3.4.46（CN）：设置 → 模型 → 添加模型 → Custom Model 支持自定义 API 格式、请求 URL、模型 ID 与 Key；配置由账号服务端同步，无公开本地配置文件契约，需手动添加",
+			GuideNote: "页面自动化仅对已验证版本开放（当前 3.6.38 国际版 / 3.4.46 CN）；其它版本请按以上步骤手动添加。配置保存在 Trae 账号服务端并同步，不写入本地配置文件。",
+			Reason:    "页面自动化（仅已验证版本 3.6.38 国际版 / 3.4.46 CN）：关闭 Trae 后由工具带调试端口启动，在「设置 → 模型」自动添加或更新自定义模型；其它版本按配置引导手动添加；配置由账号服务端同步",
 		},
 	}
 	return applyLocalVerifiedOverrides(list)

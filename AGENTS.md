@@ -18,8 +18,15 @@
 
 - 每个真机验收过的客户端在 `internal/clients/registry.go` 的 `VerifiedVersion` 记录基线版本（只记录做过适配验收的 A 级客户端；B/C 手动客户端可留空）。
 - 检测时优先取注册表卸载项的 `DisplayVersion`（Electron 客户端的用户可见版本），其次读 exe 文件版本，CLI shim 再回退 `<exe> --version`；随后与 `VerifiedVersion` 比较。
-- 版本不一致时只做黄色「版本未验证」提示并写入检测原因，不阻断 A 级文件适配；B/C 客户端始终只展示引导信息。
+- 版本不一致时只做黄色「版本未验证」提示并写入检测原因，不阻断 A 级文件适配；B/C 客户端按各自配置模式展示引导信息或页面自动化入口。
 - 适配新客户端或新版本后：更新对应 `VerifiedVersion`、README 的「已验证版本」列与本文件说明；如有随版本变化的行为（如 Codex `wire_api`），在对应适配器内按版本分支处理。
+
+## 页面自动化（Trae IDE）
+
+- Trae IDE 使用 CDP 页面自动化（B 辅助级，非 A 级文件适配）：`internal/pageauto` 启动客户端时附带 `--remote-debugging-port`，按配方在「设置 → 模型」添加或更新自定义模型「AI 客户端配置器 · 模型 ID」，等待连通性测试通过后关闭客户端；客户端运行中会跳过并提示先关闭。
+- 配方文件为 `internal/pageauto/recipes/trae-ide.yaml`，只对 `versions` 精确登记的版本运行，当前为 `3.6.38`（国际版）与 `3.4.46`（CN）；未登记版本跳过并回退到「配置引导」手动说明。
+- 复用规则：公共步骤放在 `steps` 中按步骤 ID 引用；新版本界面与步骤没变时新增一个 `extends` 共享基配方的条目即可；只有个别步骤变化时在 `overrides` 里只覆盖变化步骤，不要复制整份流程。适配新版本后更新配方版本列表、`registry.go` 中的说明与 README。
+- 页面自动化失败时要记录步骤与超时原因，且不得把 API Key 或页面表达式写入错误信息或日志；实测时双方账号会新增或更新对应自定义模型条目。
 
 ## 构建与运行注意
 - Wails 应用必须使用 `-tags desktop,production`，否则启动会弹 "Wails applications will not build without the correct build tags"。
