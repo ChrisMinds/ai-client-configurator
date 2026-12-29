@@ -1,6 +1,6 @@
 # AI 客户端配置器
 
-当前版本：V0.9.4.1
+当前版本：V0.9.5
 
 Windows 桌面工具（Go + Wails v2）：扫描本机已安装的 AI 编码客户端，把一个 OpenAI 兼容的第三方模型接口一键写入它们的配置。工具不绑定任何模型服务商，上游地址由使用者填写。
 
@@ -13,12 +13,12 @@ Windows 桌面工具（Go + Wails v2）：扫描本机已安装的 AI 编码客�
 | Claude Code | A 自动 | 2.1.358 | `~/.claude/settings.json` env 块 |
 | Aider | A 自动 | 0.86.2 | `~/.aider.conf.yml`（`openai/` 前缀三键） |
 | Continue | A 自动 | 1.5.47 | `~/.continue/config.yaml`（roles=[chat,edit,apply]；支持 CLI `cn` 与 IDE 扩展） |
-| Qoder CLI | B 辅助 | 未记录 | 引导走官方 `/model` 向导 |
-| Qoder IDE | B 实验 | 0.6.6 | 国际版 UI 自动化（CLI 入口，仅基线版本）；其它版本与 CN 版回退手动 |
-| Trae IDE | C 手动 | 未记录 | 检测与官方文档链接（含 CN 版） |
-| Trae SOLO | C 手动 | 未记录 | 检测与官方文档链接 |
+| Qoder CLI | B 辅助 | 未记录 | 引导走官方 `/model` 的 Custom 向导（支持自定义 API URL） |
+| Trae IDE | C 手动 | 未记录 | 检测与官方文档链接（含 CN 版）；界面支持 Custom Model 自定义 API 地址，需手动添加 |
 
-「已验证版本」是适配器做过真机验收的基线版本，定义在 `internal/clients/registry.go` 的 `VerifiedVersion`。用户安装版本与基线不一致时，界面会显示黄色「版本未验证」徽标（悬停可看当前版本与基线）并在检测原因中说明，但 A 级文件适配器仍按基线契约尝试写入；Qoder IDE UI 自动化则只在版本一致时运行，其它情况直接跳过并提示手动配置。客户端新版本适配完成后更新 `VerifiedVersion` 与上表即可。
+「已验证版本」是适配器做过真机验收的基线版本，定义在 `internal/clients/registry.go` 的 `VerifiedVersion`。用户安装版本与基线不一致时，界面会显示黄色「版本未验证」徽标（悬停可看当前版本与基线）并在检测原因中说明，但 A 级文件适配器仍按基线契约尝试写入。客户端新版本适配完成后更新 `VerifiedVersion` 与上表即可。
+
+说明：Qoder 桌面端（Qoder IDE）不支持自定义第三方模型，已从支持列表移除；Trae SOLO 已更名 TraeWork 并合并入全新的 TRAE（即 Trae IDE 条目），不再单独列出。Qoder CLI 实测 1.2.7、Trae IDE 实测 3.6.38（国际版）/ 3.4.46（CN）：两者都支持自定义 OpenAI 兼容端点，但分别需要登录后走 `/model` 向导或在界面中添加，且配置由客户端账号服务同步，没有可安全写入的公开本地配置文件，因此只提供检测与手动引导。
 
 ## 使用方式
 
@@ -42,7 +42,7 @@ Windows 桌面工具（Go + Wails v2）：扫描本机已安装的 AI 编码客�
 - 消除提示（推荐）：下载后先对压缩包右键 → 属性 → 勾选「解除锁定」→ 确定，再解压；若已解压，可对 exe 右键 → 属性 → 勾选「解除锁定」，或在 PowerShell 中执行：
 
 ```powershell
-Unblock-File -Path .\AI-Client-Configurator-V0.9.4.1.exe
+Unblock-File -Path .\AI-Client-Configurator-V0.9.5.exe
 ```
 
 每个新版本的 exe 哈希不同，升级后需要重新解除锁定。
@@ -50,10 +50,10 @@ Unblock-File -Path .\AI-Client-Configurator-V0.9.4.1.exe
 校验下载文件是否完整、未被篡改，可与发行版附件 `SHA256SUMS.txt` 对照：
 
 ```powershell
-Get-FileHash .\AI-Client-Configurator-V0.9.4.1.exe -Algorithm SHA256
+Get-FileHash .\AI-Client-Configurator-V0.9.5.exe -Algorithm SHA256
 ```
 
-输出哈希应与 `SHA256SUMS.txt` 中 `<sha256>  <文件名>` 的 `<sha256>` 一致（大小写不敏感），也可用 `certutil -hashfile .\AI-Client-Configurator-V0.9.4.1.exe SHA256`。
+输出哈希应与 `SHA256SUMS.txt` 中 `<sha256>  <文件名>` 的 `<sha256>` 一致（大小写不敏感），也可用 `certutil -hashfile .\AI-Client-Configurator-V0.9.5.exe SHA256`。
 
 ## 行为约定
 
@@ -88,7 +88,7 @@ Get-FileHash .\AI-Client-Configurator-V0.9.4.1.exe -Algorithm SHA256
 依赖：Go 1.26+（Windows）、WebView2 运行时。
 
 ```bash
-go build -trimpath -buildvcs=false -tags desktop,production -ldflags "-H windowsgui -s -w" -o bin/AI-Client-Configurator-V0.9.4.1.exe .
+go build -trimpath -buildvcs=false -tags desktop,production -ldflags "-H windowsgui -s -w" -o bin/AI-Client-Configurator-V0.9.5.exe .
 go test ./...
 ```
 
@@ -97,12 +97,3 @@ go test ./...
 云端构建使用 Gitee Go：`.workflow/build.yml` 在推送 `main` 时校验构建，`.workflow/release.yml` 在推送 `V*` tag 时由 `scripts/ci-build.sh` 交叉编译并自动发布 Gitee 发行版（exe、`SHA256SUMS.txt`、zip）。
 
 可选代码签名：`scripts/ci-build.sh` 编译完 exe 后检查签名变量，设置 `SIGN_PFX_BASE64`（PFX 证书文件的 Base64）或 `SIGN_PFX_PATH`（本地证书路径）且设置 `SIGN_PFX_PASSWORD`（证书密码）时，用 `osslsigncode` 做 SHA-256 签名并打时间戳（可用 `SIGN_TIMESTAMP_URL` 覆盖，默认 `http://timestamp.digicert.com`；`SIGN_PRODUCT_NAME` 默认 `AI Client Configurator`）；未设置时跳过，构建、哈希、zip 与自动更新流程不变。
-
-Qoder IDE 实验性 UI 自动化通过 CLI 入口触发（Key 走 stdin）；建议另编一个控制台版 exe 便于查看输出：
-
-```bash
-go build -o bin/ai-client-configurator-cli.exe .
-printf '%s\n' "$KEY" | bin/ai-client-configurator-cli.exe --cli-configure=qoder-ide --model=<model-id> --base-url=https://gateway.example.com/v1 [--commit] [--max-output-tokens=N]
-```
-
-`--base-url` 可省略，此时使用界面中最近保存的地址。

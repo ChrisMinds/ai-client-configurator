@@ -19,9 +19,6 @@ import (
 var uiAssets embed.FS
 
 func main() {
-	if runCLI() {
-		return
-	}
 	a := &app.App{}
 	saved := settings.Load()
 	clients.SetPathOverrides(saved.ClientPaths)

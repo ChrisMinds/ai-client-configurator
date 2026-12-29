@@ -38,7 +38,7 @@
 - 多客户端注册表、安装检测、版本识别、版本选择和可行性分级。
 - WorkBuddy 自定义 OpenAI 兼容模型配置。
 - 第二批 A 级客户端自动配置：Codex CLI（config.toml + 用户环境变量）、Claude Code（settings.json env 契约）、Aider（~/.aider.conf.yml）、Continue（~/.continue/config.yaml）。
-- Qoder IDE、Qoder CLI、Trae IDE、Trae SOLO 的检测与支持状态判定；技术验证通过的版本启用自动配置。
+- Qoder CLI、Trae IDE（全新 TRAE，已合并原 TraeCode 与 TraeWork/SOLO）的检测与支持状态判定；技术验证通过的版本启用自动配置。Qoder 桌面端（Qoder IDE）因不支持自定义第三方模型不再纳入。
 - 支持一次选择一个或多个 A 级客户端进行配置，按客户端独立备份、写入和报告结果。
 - 支持本次运行中的统一 Key 模式和独立 Key 模式，不读取客户端已有 Key，不长期保存 Key。
 - 用户粘贴已有 API Key。
@@ -164,8 +164,8 @@ EXE
  │
  ├─ 客户端适配器
  │   ├─ WorkBuddy
- │   ├─ Qoder IDE / CLI
- │   ├─ Trae IDE / SOLO
+ │   ├─ Qoder CLI
+ │   ├─ Trae IDE（TRAE）
  │   └─ 后续客户端
  │
  ├─ 上游 API 客户端
@@ -444,8 +444,8 @@ Content-Type: application/json
 要求：
 
 - 同一客户端检测到多个版本时全部列出，不只取第一个。
-- IDE 和 CLI 必须区分。例如 Qoder IDE 与 Qoder CLI 不能共用一个适配器结论。
-- Trae IDE 与 Trae SOLO 必须区分。
+- 同一厂商的桌面端与 CLI 必须区分，不能共用一个适配器结论（如 Qoder 桌面端与 Qoder CLI）。
+- Trae SOLO 已更名 TraeWork 并合并入全新的 TRAE，不再单独作为客户端。
 - 版本号无法读取时标记为未知，不猜测。
 - 用户手动选择版本不能绕过可行性探测。
 - 配置写入前重新读取版本，防止客户端刚自动更新过。
@@ -496,9 +496,9 @@ Content-Type: application/json
 | 客户端 | 文档或本地结论 | 初始策略 |
 | --- | --- | --- |
 | WorkBuddy 5.11.3 | 已确认使用 `%USERPROFILE%\.workbuddy\models.json`，自定义模型字段和保存逻辑已在本机验证 | A：首个自动配置适配器 |
-| Qoder CLI | 官方文档要求通过 `/model` 的 Custom 向导添加 BYOK，并明确说明不要手工配置 `settings.json` | B 或 C：不直接写文件；优先显示官方向导步骤 |
-| Qoder IDE | 官方文档当前列出的是预设供应商，没有说明可填写任意 OpenAI 兼容 Base URL | C：除非目标版本明确支持自定义端点，否则不自动配置 |
-| Trae IDE / Trae SOLO | 官方文档支持 Settings → Models → Custom Model，但没有公开稳定的本地配置路径和文件格式 | D：先做版本技术验证；未验证前按需协助或手动处理 |
+| Qoder CLI | 实测 1.2.7：官方 BYOK 需登录后通过 `/model` 的 Custom 向导添加，支持自定义 API URL；文档明确不要手工配置 `settings.json` | B：不直接写文件；显示官方向导步骤 |
+| Qoder 桌面端（原 Qoder IDE） | 不支持自定义第三方模型；UI 自动化方案已移除 | 不纳入支持列表 |
+| Trae IDE（国际版 3.6.38 / CN 3.4.46） | 实测界面支持 Settings → Models → Add Model → Custom Model（API 格式、自定义 URL、模型 ID、Key）；配置由账号服务端同步，无公开本地文件契约 | C：检测与手动引导 |
 
 这意味着多客户端架构从第一版就存在，但自动配置适配器按验证结果逐个启用。这样比一次性宣称支持三个客户端更安全，也减少客户配置失败后的支持成本。
 
@@ -859,8 +859,8 @@ Key 模式切换不得静默替换已输入内容。从统一 Key 切到独立 K
 - Key 组验证失败只影响对应客户端。
 - 单客户端写入失败不影响其他客户端成功结果，回滚范围不越界。
 - 程序退出后不持久化 Key 或客户端与 Key 的映射。
-- Qoder IDE 与 Qoder CLI 不串用适配器。
-- Trae IDE 与 Trae SOLO 不串用适配器。
+- Qoder 桌面端不纳入；Qoder CLI 使用独立条目与向导引导。
+- Trae SOLO/TraeWork 已合并入 TRAE，不再单独识别。
 - 支持等级判定，以及未知版本默认不写入。
 - 探测阶段不读取、不发送 API Key。
 - 配置 WorkBuddy 时不修改 Qoder、Trae 的文件。
@@ -920,8 +920,8 @@ Key 模式切换不得静默替换已输入内容。从统一 Key 切到独立 K
 | 某个客户端写入失败 | 其他成功项保留，失败项单独恢复 |
 | 从统一 Key 切换到独立 Key | 提示需要补填的客户端，不静默替换 |
 | 检测到同一客户端多个版本 | 显示版本下拉框，默认推荐已验证版本 |
-| Qoder IDE 与 Qoder CLI 同时存在 | 分别识别，不串用结论 |
-| Trae IDE 与 Trae SOLO 同时存在 | 分别识别，不串用结论 |
+| Qoder 桌面端与 Qoder CLI 同时存在 | 仅识别 Qoder CLI，不串用配置结论 |
+| Trae SOLO/TraeWork 旧目录残留 | 不再单独列出，统一按 TRAE 处理 |
 | 客户端版本未知 | 标记 D，不写入 |
 | WorkBuddy 已安装且未运行 | 正常检测 |
 | WorkBuddy 正在运行 | 暂停并提示关闭 |
@@ -1112,8 +1112,8 @@ release-notes.md
 Qoder、Trae 已属于第一版检测范围，但不等于第一版就必须实现自动写入。启用顺序如下：
 
 1. WorkBuddy：完成已验证版本的 A 级自动配置。
-2. Qoder CLI：完成安装、版本和账号能力检测；按官方要求提供 `/model` 向导演示，默认 B 或 C。
-3. Trae IDE / Trae SOLO：完成安装、版本类型和 Custom Model 能力检测；没有稳定配置契约前标记 D 并提供手动步骤。
+2. Qoder CLI：实测 1.2.7 安装与版本探测通过；按官方要求提供 `/model` 的 Custom 向导演示，保持 B 级。
+3. Trae IDE（TRAE）：实测国际版 3.6.38 / CN 3.4.46；界面支持 Custom Model，无公开本地配置契约，保持 C 级并提供手动步骤；原 Trae SOLO 已合并入 TRAE，移除独立条目。
 4. 其他客户端：先进入注册表和检测范围，默认 D；只有独立适配器通过对应版本验收后才升为 A。
 
 第一版稳定后，再按以下顺序扩展：
@@ -1136,7 +1136,7 @@ Qoder、Trae 已属于第一版检测范围，但不等于第一版就必须实�
 - 验证 WorkBuddy 默认模型选中机制。
 - 在 WorkBuddy 5.11.3 上手工写入一个测试模型并确认可用。
 - 验证 WorkBuddy 备份、替换、重新启动和回滚。
-- 分别识别 Qoder IDE、Qoder CLI、Trae IDE、Trae SOLO 的真实安装和版本类型。
+- 识别 Qoder CLI 与 Trae IDE（TRAE）的真实安装和版本类型；不再单独列出 Qoder 桌面端与 Trae SOLO。
 - 查清 Qoder、Trae 是否存在受支持的自动配置入口；没有则记录为 B/C/D，不绕过界面或私有存储。
 - 输出各客户端的初始支持等级和已验证版本决策。
 
@@ -1226,7 +1226,7 @@ Qoder、Trae 已属于第一版检测范围，但不等于第一版就必须实�
 以下资料用于确定客户端的公开配置边界；实现时仍须以目标机器上的实际版本验证结果为准：
 
 - [Qoder CLI Custom Models](https://docs.qoder.com/cli/custom-models)：官方说明通过 `/model` 的 Custom 向导添加，并明确提示不要手工编辑 `settings.json`。
-- [Qoder IDE Custom Models](https://docs.qoder.com/user-guide/chat/custom-models)：当前文档描述通过 Settings → Models → Add 添加预设供应商，未承诺任意 OpenAI 兼容 Base URL 的文件配置方式。
-- [Trae IDE Models](https://docs.trae.ai/ide/models)：官方描述通过界面添加 Custom Model，没有给出公开稳定的本地配置文件和写入契约。
-- [Trae SOLO Models](https://docs.trae.ai/solo/models)：官方描述模型配置入口；其配置存储和自动化方式需要按具体版本单独验证。
+- Qoder 桌面端不支持自定义第三方模型，相关支持与 UI 自动化已移除。
+- [Trae Models](https://docs.trae.ai/ide/models)：官方描述通过界面添加 Custom Model（预设供应商或自定义 API 格式/URL/模型 ID/Key），配置由账号服务端同步，没有公开稳定的本地配置文件和写入契约。
+- TRAE SOLO 已更名 TraeWork 并合并入全新 TRAE，不再作为独立客户端提供下载。
 

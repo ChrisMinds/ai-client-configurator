@@ -18,8 +18,8 @@ func testEndpoint(t *testing.T) adapter.Endpoint {
 	return ep
 }
 
-func TestRegistryHasNineClients(t *testing.T) {
-	require.Len(t, Registry(), 9)
+func TestRegistryHasSevenClients(t *testing.T) {
+	require.Len(t, Registry(), 7)
 }
 
 func TestDetectMissingClientIsNotInstalled(t *testing.T) {
@@ -237,7 +237,7 @@ func TestDetectUsesLocatedExecutableOverride(t *testing.T) {
 
 func TestAdaptedClientsHaveVerifiedVersion(t *testing.T) {
 	for _, c := range Registry() {
-		if c.Support == SupportAutomatic || c.ConfigMode == "ui-automation" {
+		if c.Support == SupportAutomatic {
 			require.NotEmpty(t, c.VerifiedVersion, c.ID)
 		}
 	}

@@ -24,7 +24,6 @@
 
 - 写入客户端配置前，会在同目录生成备份文件（`<文件名>.aicc-backup-<时间戳>`，最多保留 3 份）。
 - 自动更新下载的安装包与临时替换脚本位于用户缓存目录下的 `ai-client-configurator\updates`，校验失败的文件会被删除。
-- Qoder IDE 的 CLI 实验性界面自动化会在用户指定的 `--log-dir` 或 `%LOCALAPPDATA%\ai-client-configurator\qoder-uia\` 下保存运行日志、控件树与截图；其中的 API Key 会被替换为掩码，且不会上传。
 
 如需清除本机数据，可删除 `%APPDATA%\ai-client-configurator` 与 `%LOCALAPPDATA%\ai-client-configurator` 目录（不影响客户端自身配置）。
 

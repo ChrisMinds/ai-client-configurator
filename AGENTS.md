@@ -16,9 +16,9 @@
 
 ## 客户端适配基线
 
-- 每个真机验收过的客户端在 `internal/clients/registry.go` 的 `VerifiedVersion` 记录基线版本（只记录做过适配验收的 A 级客户端和 Qoder IDE UI 自动化；B/C 手动客户端可留空）。
+- 每个真机验收过的客户端在 `internal/clients/registry.go` 的 `VerifiedVersion` 记录基线版本（只记录做过适配验收的 A 级客户端；B/C 手动客户端可留空）。
 - 检测时优先取注册表卸载项的 `DisplayVersion`（Electron 客户端的用户可见版本），其次读 exe 文件版本，CLI shim 再回退 `<exe> --version`；随后与 `VerifiedVersion` 比较。
-- 版本不一致时只做黄色「版本未验证」提示并写入检测原因，不阻断 A 级文件适配；Qoder IDE 的 UI 自动化对界面元素敏感，版本不一致或无法识别时直接跳过并要求手动配置。
+- 版本不一致时只做黄色「版本未验证」提示并写入检测原因，不阻断 A 级文件适配；B/C 客户端始终只展示引导信息。
 - 适配新客户端或新版本后：更新对应 `VerifiedVersion`、README 的「已验证版本」列与本文件说明；如有随版本变化的行为（如 Codex `wire_api`），在对应适配器内按版本分支处理。
 
 ## 构建与运行注意

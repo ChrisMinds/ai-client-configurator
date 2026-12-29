@@ -17,7 +17,6 @@ import (
 	"ai-client-configurator/internal/codexconf"
 	"ai-client-configurator/internal/continueconf"
 	"ai-client-configurator/internal/filetx"
-	"ai-client-configurator/internal/qoderuia"
 	"ai-client-configurator/internal/settings"
 	"ai-client-configurator/internal/updater"
 	"ai-client-configurator/internal/upstream"
@@ -28,7 +27,7 @@ import (
 
 // Version is the application version shown in the UI, window title and
 // Windows file properties.
-const Version = "0.9.4.1"
+const Version = "0.9.5"
 
 // App is the object Wails binds to the frontend. Endpoint is the
 // user-supplied OpenAI-compatible gateway; the tool ships without a default.
@@ -461,9 +460,6 @@ func (a *App) configureOne(req ConfigureRequest) ConfigureResult {
 		}
 		endpoint = parsed
 	}
-	if client.ID == "qoder-ide" && client.ConfigMode == "ui-automation" {
-		return a.configureQoderUI(req, client, endpoint)
-	}
 	if client.Support != clients.SupportAutomatic {
 		base.Status = "skipped"
 		base.Reason = "该客户端当前不支持自动配置"
@@ -608,85 +604,6 @@ func (a *App) configureOne(req ConfigureRequest) ConfigureResult {
 	return base
 }
 
-// configureQoderUI drives the Qoder international desktop UI. Unlike the file
-// adapters it deliberately skips modelAllowedForKey: the key may be a
-// placeholder for an end-to-end drill, and Qoder performs its own validation
-// when "校验并添加模型" is clicked.
-func (a *App) configureQoderUI(req ConfigureRequest, client clients.Client, endpoint adapter.Endpoint) ConfigureResult {
-	base := ConfigureResult{
-		ClientID:    client.ID,
-		DisplayName: client.DisplayName,
-		Action:      "qoder-uia-automation",
-	}
-	models := requestModelIDs(req)
-	if len(models) == 0 {
-		base.Status = "skipped"
-		base.Reason = "未选择模型"
-		return base
-	}
-	key := upstream.NormalizeKey(req.APIKey)
-	if key == "" {
-		base.Status = "skipped"
-		base.Reason = "未输入 API Key"
-		return base
-	}
-	if !endpoint.Valid() {
-		base.Status = "skipped"
-		base.Reason = "请先设置上游 Base URL"
-		return base
-	}
-	detection := clients.Detect(client, endpoint)
-	if !detection.Installed {
-		base.Status = "skipped"
-		base.Reason = "未检测到 Qoder 安装"
-		return base
-	}
-	if detection.VersionMatch != adapter.VersionVerified {
-		base.Status = "skipped"
-		base.Reason = fmt.Sprintf("界面自动化仅验证过 v%s，当前版本 %s 尚未适配，请按说明手动配置", client.VerifiedVersion, versionLabel(detection.Version))
-		return base
-	}
-
-	logDir := strings.TrimSpace(req.LogDir)
-	if logDir == "" {
-		cacheDir, err := os.UserCacheDir()
-		if err != nil {
-			cacheDir = os.TempDir()
-		}
-		logDir = filepath.Join(cacheDir, "ai-client-configurator", "qoder-uia", time.Now().Format("20060102-150405"))
-	}
-
-	res, err := qoderuia.Configure(a.context(), qoderuia.Options{
-		LogDir:  logDir,
-		ModelID: models[0],
-		BaseURL: endpoint.BaseV1,
-		APIKey:  key,
-		Commit:  req.Commit,
-		Timeout: 5 * time.Minute,
-	})
-	if err != nil {
-		base.Status = "failed"
-		base.Reason = fmt.Sprintf("界面自动化执行失败：%v；日志与控件树：%s", err, logDir)
-		return base
-	}
-
-	switch res.Status {
-	case "saved":
-		base.Status = "configured"
-		base.Reason = fmt.Sprintf("%s；日志与控件树：%s", res.Detail, logDir)
-	case "filled":
-		base.Status = "pending"
-		base.Reason = fmt.Sprintf("%s；表单保持打开；日志与控件树：%s", res.Detail, logDir)
-	case "validation_failed":
-		base.Status = "failed"
-		base.Reason = fmt.Sprintf("%s；已恢复现场；日志与控件树：%s", res.Detail, logDir)
-	default:
-		base.Status = "failed"
-		base.Reason = fmt.Sprintf("界面自动化失败：%s（步骤 %s）；已尝试恢复现场；日志与控件树：%s", res.Detail, res.Step, logDir)
-	}
-	return base
-}
-
 func findClient(id string) (clients.Client, bool) {
 	for _, c := range clients.Registry() {
 		if strings.EqualFold(c.ID, id) {
@@ -694,14 +611,6 @@ func findClient(id string) (clients.Client, bool) {
 		}
 	}
 	return clients.Client{}, false
-}
-
-func versionLabel(version string) string {
-	version = strings.TrimSpace(version)
-	if version == "" {
-		return "未识别"
-	}
-	return "v" + version
 }
 
 func (a *App) context() context.Context {

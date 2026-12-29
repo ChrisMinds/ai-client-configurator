@@ -192,6 +192,11 @@ func probeClientVersion(client Client, exe string) string {
 	if version := registryVersionForExe(client, exe); version != "" {
 		return version
 	}
+	if client.ID == "qoder-cli" {
+		if version := probeCommandVersion(exe); version != "" {
+			return version
+		}
+	}
 	if version := probeVersion(exe); version != "" {
 		return version
 	}
