@@ -53,22 +53,47 @@ func NewClient(baseURL string) (*Client, error) {
 	}, nil
 }
 
-// NormalizeKey adds the `sk-` prefix when the key is a bare token and keeps an
-// existing prefix untouched.
+// NormalizeKey trims the key, strips an accidental `Bearer ` prefix and adds
+// the `sk-` prefix only for bare tokens. Keys that already carry a prefix or
+// separator (sk-, ak-, gsk_, ...) are left untouched so non-sk gateways work.
 func NormalizeKey(key string) string {
 	key = strings.TrimSpace(key)
 	if key == "" {
 		return ""
 	}
-	if strings.HasPrefix(key, "sk-") {
+	if strings.EqualFold(key, "bearer") {
+		return ""
+	}
+	if len(key) > 7 && strings.EqualFold(key[:7], "bearer ") {
+		key = strings.TrimSpace(key[7:])
+	}
+	if key == "" {
+		return ""
+	}
+	if strings.HasPrefix(key, "sk-") || hasExplicitKeyPrefix(key) {
 		return key
 	}
 	return "sk-" + key
 }
 
+func hasExplicitKeyPrefix(key string) bool {
+	for i, r := range key {
+		if r == '-' || r == '_' || r == '.' {
+			return i > 0
+		}
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')) {
+			return false
+		}
+		if i >= 16 {
+			return false
+		}
+	}
+	return false
+}
+
 func MaskKey(key string) string {
 	key = NormalizeKey(key)
-	if len(key) <= 10 {
+	if len(key) < 16 {
 		return "sk-****"
 	}
 	return key[:5] + "****" + key[len(key)-4:]
@@ -136,15 +161,25 @@ func (c *Client) ListModels(ctx context.Context, apiKey string) (ListModelsResul
 }
 
 // ChatTest performs a very small non-streaming call intended for optional
-// pre-write validation. It intentionally caps max_tokens.
+// pre-write validation. It caps output and retries with max_completion_tokens
+// when a newer reasoning model rejects the legacy max_tokens field.
 func (c *Client) ChatTest(ctx context.Context, apiKey, model string) error {
+	err := c.chatTest(ctx, apiKey, model, "max_tokens")
+	var status *StatusError
+	if errors.As(err, &status) && status.Code == http.StatusBadRequest {
+		return c.chatTest(ctx, apiKey, model, "max_completion_tokens")
+	}
+	return err
+}
+
+func (c *Client) chatTest(ctx context.Context, apiKey, model, tokenField string) error {
 	payload := map[string]any{
 		"model": model,
 		"messages": []map[string]string{
 			{"role": "user", "content": "只回复 OK"},
 		},
-		"max_tokens": 16,
-		"stream":     false,
+		tokenField: 64,
+		"stream":   false,
 	}
 	raw, err := jsonx.Marshal(payload)
 	if err != nil {
@@ -173,10 +208,27 @@ func (c *Client) post(ctx context.Context, path, apiKey string, payload []byte) 
 	return c.do(req)
 }
 
+// StatusError carries the HTTP status returned by the gateway so callers can
+// react to specific codes (e.g. retrying a rejected parameter shape).
+type StatusError struct {
+	Code    int
+	Message string
+}
+
+func (e *StatusError) Error() string {
+	if e.Message != "" {
+		return e.Message
+	}
+	return fmt.Sprintf("请求失败，HTTP %d", e.Code)
+}
+
 func (c *Client) do(req *http.Request) ([]byte, error) {
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("网络请求失败")
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			return nil, errors.New("网络请求超时或已取消，请稍后重试")
+		}
+		return nil, fmt.Errorf("无法连接上游服务：%v", err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -194,8 +246,10 @@ func (c *Client) do(req *http.Request) ([]byte, error) {
 		return nil, errors.New("请求过于频繁或余额不足")
 	case http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
 		return nil, errors.New("上游服务暂时不可用")
+	case http.StatusBadRequest:
+		return nil, &StatusError{Code: resp.StatusCode, Message: "请求参数不被接受（HTTP 400）"}
 	default:
-		return nil, fmt.Errorf("请求失败，HTTP %d", resp.StatusCode)
+		return nil, &StatusError{Code: resp.StatusCode}
 	}
 }
 

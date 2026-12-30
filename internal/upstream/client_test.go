@@ -2,8 +2,10 @@ package upstream
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -116,4 +118,44 @@ func TestListModelsRejectsMalformedPayload(t *testing.T) {
 	require.NoError(t, err)
 	_, err = client.ListModels(context.Background(), "test")
 	require.Error(t, err)
+}
+
+func TestNormalizeKeyPreservesExplicitPrefixes(t *testing.T) {
+	require.Equal(t, "sk-abc", NormalizeKey("abc"))
+	require.Equal(t, "sk-abc", NormalizeKey("sk-abc"))
+	require.Equal(t, "ak-abc-123", NormalizeKey("ak-abc-123"))
+	require.Equal(t, "gsk_abcdef", NormalizeKey("gsk_abcdef"))
+	require.Equal(t, "sk-xyz", NormalizeKey("Bearer sk-xyz"))
+	require.Equal(t, "", NormalizeKey("   "))
+	require.Equal(t, "", NormalizeKey("Bearer "))
+}
+
+func TestMaskKeyHidesShortKeys(t *testing.T) {
+	require.Equal(t, "sk-****", MaskKey("abc"))
+	require.Equal(t, "sk-****", MaskKey("sk-12345678"))
+	require.Equal(t, "sk-ab****wxyz", MaskKey("sk-abcdefghijklwxyz"))
+}
+
+func TestChatTestRetriesWithMaxCompletionTokens(t *testing.T) {
+	var bodies []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "/v1/chat/completions", r.URL.Path)
+		raw, _ := io.ReadAll(r.Body)
+		body := string(raw)
+		bodies = append(bodies, body)
+		if strings.Contains(body, `"max_tokens"`) {
+			w.WriteHeader(http.StatusBadRequest)
+			w.Write([]byte(`{"error":{"message":"max_tokens not supported"}}`))
+			return
+		}
+		w.Write([]byte(`{"choices":[{"message":{"content":"OK"}}]}`))
+	}))
+	defer server.Close()
+
+	client, err := NewClient(server.URL)
+	require.NoError(t, err)
+	require.NoError(t, client.ChatTest(context.Background(), "sk-test", "reasoning-model"))
+	require.Len(t, bodies, 2)
+	require.Contains(t, bodies[0], `"max_tokens"`)
+	require.Contains(t, bodies[1], `"max_completion_tokens"`)
 }

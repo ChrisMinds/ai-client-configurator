@@ -173,3 +173,25 @@ func TestWriteApplyScript(t *testing.T) {
 	require.Contains(t, string(data), "Copy-Item")
 	require.Contains(t, string(data), "Start-Process")
 }
+
+func TestTakeApplyFailureReadsAndRemovesMarker(t *testing.T) {
+	dir := t.TempDir()
+	path := ApplyResultPath(dir)
+	require.NoError(t, os.WriteFile(path, append([]byte{0xEF, 0xBB, 0xBF}, []byte("替换程序文件失败：locked\r\n")...), 0600))
+
+	got := takeApplyFailureFrom(dir)
+	require.Equal(t, "替换程序文件失败：locked", got)
+	require.NoFileExists(t, path)
+	require.Equal(t, "", takeApplyFailureFrom(dir))
+}
+
+func TestApplyScriptBacksUpOldExeAndReportsFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "apply-update.ps1")
+	require.NoError(t, WriteApplyScript(path))
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	text := string(data)
+	require.Contains(t, text, ".aicc-old")
+	require.Contains(t, text, "$ResultPath")
+	require.Contains(t, text, "Set-Content")
+}

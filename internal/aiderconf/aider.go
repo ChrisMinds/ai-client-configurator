@@ -46,7 +46,10 @@ func Inspect(path string, endpoint adapter.Endpoint) adapter.InspectResult {
 		}
 		return adapter.InspectResult{Status: adapter.StatusConfigUnreadable, Reason: "配置文件无法解析"}
 	}
-	root := rootMapping(doc)
+	root, err := rootMapping(doc)
+	if err != nil {
+		return adapter.InspectResult{Status: adapter.StatusConfigUnreadable, Reason: "配置文件顶层不是映射"}
+	}
 	if endpoint.MatchesURL(getScalar(root, "openai-api-base")) {
 		return adapter.InspectResult{Status: adapter.StatusConfigPending, Reason: "发现已有配置，Key 尚未验证"}
 	}
@@ -70,7 +73,10 @@ func Apply(dir string, spec adapter.Spec, maxBackups int) (ApplyResult, error) {
 	if err != nil {
 		return ApplyResult{}, err
 	}
-	root := rootMapping(doc)
+	root, err := rootMapping(doc)
+	if err != nil {
+		return ApplyResult{}, err
+	}
 
 	// A different base URL means the user already pointed Aider somewhere
 	// else; rewriting it silently could break their setup.
@@ -155,15 +161,20 @@ func loadDocument(path string) (*yaml.Node, bool, error) {
 	return &doc, true, nil
 }
 
-func rootMapping(doc *yaml.Node) *yaml.Node {
+func rootMapping(doc *yaml.Node) (*yaml.Node, error) {
+	if len(doc.Content) == 0 {
+		node := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		doc.Content = []*yaml.Node{node}
+		return node, nil
+	}
 	root := doc.Content[0]
 	if root.Kind != yaml.MappingNode {
-		root.Kind = yaml.MappingNode
-		root.Tag = "!!map"
-		root.Value = ""
-		root.Content = nil
+		return nil, errors.New("配置文件顶层不是映射，未修改")
 	}
-	return root
+	if root.Tag == "" {
+		root.Tag = "!!map"
+	}
+	return root, nil
 }
 
 func getScalar(root *yaml.Node, key string) string {

@@ -82,3 +82,9 @@ func TestRenderTemplateKeepsDisplayName(t *testing.T) {
 	require.Equal(t, "AI 客户端配置器 · m-1", name)
 	require.True(t, strings.Contains(name, "m-1"))
 }
+
+func TestRedactSecretsInPageText(t *testing.T) {
+	require.Equal(t, "认证失败 sk-****", redactSecrets("认证失败 sk-abcdef123456"))
+	require.Equal(t, "bad ak-**** key", redactSecrets("bad ak-123456789 key"))
+	require.Equal(t, "普通错误信息", redactSecrets("普通错误信息"))
+}

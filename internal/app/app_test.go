@@ -7,11 +7,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"ai-client-configurator/internal/clients"
+	"ai-client-configurator/internal/workbuddy"
 )
 
 func mockModelsServer(t *testing.T, models ...string) *httptest.Server {
@@ -276,4 +278,59 @@ func TestAllowedExternalHost(t *testing.T) {
 	require.False(t, allowedExternalHost("example.com"))
 	require.False(t, allowedExternalHost("evilgitee.com"))
 	require.False(t, allowedExternalHost("docs.qoder.com.evil.com"))
+}
+
+func TestConfigureCachesModelListPerKeyBatch(t *testing.T) {
+	home, _ := isolateAppConfig(t)
+	require.NoError(t, os.MkdirAll(filepath.Join(home, ".continue"), 0700))
+	var hits int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			http.NotFound(w, r)
+			return
+		}
+		atomic.AddInt32(&hits, 1)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"object": "list",
+			"data":   []map[string]string{{"id": "model-a", "object": "model"}},
+		})
+	}))
+	defer server.Close()
+
+	clients.SetPathOverrides(map[string]string{"claude-code": fakeExecutable(t, "claude.exe")})
+	t.Cleanup(func() { clients.SetPathOverrides(nil) })
+
+	a := &App{}
+	resp := a.Configure([]ConfigureRequest{
+		{ClientID: "claude-code", ModelID: "model-a", APIKey: "sk-test", BaseURL: server.URL + "/v1"},
+		{ClientID: "continue", ModelID: "model-a", APIKey: "sk-test", BaseURL: server.URL + "/v1"},
+	})
+	require.Len(t, resp.Results, 2)
+	for _, result := range resp.Results {
+		require.Equal(t, "configured", result.Status, result.ClientID+": "+result.Reason)
+	}
+	require.Equal(t, int32(1), atomic.LoadInt32(&hits))
+}
+
+func TestBuildWorkBuddySpecsMapsOptionsPerModel(t *testing.T) {
+	optsA := &workbuddy.Options{SupportsImages: true, UseResponsesAPI: true}
+	optsC := &workbuddy.Options{SupportsReasoning: true}
+	specs := buildWorkBuddySpecs(
+		[]string{"Model-A", "model-b", "MODEL-C"},
+		"https://gateway.example.com/v1",
+		"sk-test",
+		4096,
+		map[string]*workbuddy.Options{"model-a": optsA, "model-c": optsC},
+	)
+	require.Len(t, specs, 3)
+	require.Equal(t, optsA, specs[0].Options)
+	require.Nil(t, specs[1].Options)
+	require.Equal(t, optsC, specs[2].Options)
+	require.Equal(t, 4096, specs[0].MaxTokens)
+}
+
+func TestModelWriteSummary(t *testing.T) {
+	require.Equal(t, "已写入 2 个模型", modelWriteSummary(2, 0))
+	require.Equal(t, "已更新 1 个模型", modelWriteSummary(0, 1))
+	require.Equal(t, "已更新 1 个、新增 2 个模型", modelWriteSummary(2, 1))
 }

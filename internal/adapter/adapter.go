@@ -60,6 +60,28 @@ func (e Endpoint) MatchesURL(raw string) bool {
 	return strings.Contains(strings.ToLower(raw), strings.ToLower(e.Host))
 }
 
+// NormalizeModelKey canonicalizes a model identifier for duplicate detection:
+// case-insensitive and ignoring whitespace, hyphens and underscores, so a
+// manually added "GPT 6.3 Astra" matches the gateway ID "gpt-6.3-astra".
+func NormalizeModelKey(raw string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(raw) {
+		switch r {
+		case ' ', '\t', '\r', '\n', '-', '_':
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return strings.ToLower(b.String())
+}
+
+// SameModelIdentity reports whether two model identifiers refer to the same
+// model once separators and letter case are normalized.
+func SameModelIdentity(a, b string) bool {
+	ka, kb := NormalizeModelKey(a), NormalizeModelKey(b)
+	return ka != "" && ka == kb
+}
+
 // VersionMatch classifies a detected client version against the baseline
 // version an adapter has been verified against.
 type VersionMatch string

@@ -296,3 +296,38 @@ func TestParseCommandVersionIgnoresWarnings(t *testing.T) {
 	require.Equal(t, "1.5.47", parseCommandVersion("1.5.47\n"))
 	require.Equal(t, "", parseCommandVersion("no version here"))
 }
+
+func TestClaudeCodeIgnoresClaudeDesktopImagePath(t *testing.T) {
+	msix := `C:\Program Files\WindowsApps\Claude_20.3155.2.0_x64__pzs8sxrjxfjjc\app\Claude.exe`
+	cli := `C:\Users\someone\AppData\Roaming\npm\node_modules\@anthropic-ai\claude-code\bin\claude.exe`
+	stems := []string{"claude"}
+	require.False(t, processImageMatchesClient("claude-code", "claude.exe", msix, stems))
+	require.True(t, processImageMatchesClient("claude-code", "claude.exe", cli, stems))
+	require.True(t, processImageMatchesClient("claude-desktop", "claude.exe", msix, stems))
+	require.False(t, processImageMatchesClient("claude-code", "other.exe", cli, stems))
+	require.True(t, isForeignExecutable(Client{ID: "claude-code"}, msix))
+	require.False(t, isForeignExecutable(Client{ID: "claude-code"}, cli))
+	require.False(t, isForeignExecutable(Client{ID: "workbuddy"}, msix))
+}
+
+func TestFindAllExecutablePathsReportsMultipleInstalls(t *testing.T) {
+	stubPersistedPath(t)
+	binDir := t.TempDir()
+	t.Setenv("USERPROFILE", t.TempDir())
+	t.Setenv("PATH", binDir)
+	require.NoError(t, os.WriteFile(filepath.Join(binDir, "aicc-multi-a.exe"), []byte("MZ"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(binDir, "aicc-multi-b.exe"), []byte("MZ"), 0600))
+	client := Client{
+		ID:            "multi-install-test",
+		DisplayName:   "Multi",
+		Edition:       "cli",
+		ExeNames:      []string{"aicc-multi-a.exe", "aicc-multi-b.exe"},
+		RegistryNames: []string{"NoSuchMultiRegistryXYZ"},
+		Support:       SupportBlocked,
+	}
+	paths := findAllExecutablePaths(client)
+	require.Len(t, paths, 2)
+	d := Detect(client, testEndpoint(t))
+	require.True(t, d.Installed)
+	require.Contains(t, strings.Join(d.Reasons, " "), "检测到多个可执行文件")
+}

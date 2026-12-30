@@ -152,13 +152,35 @@ func ApplyMany(dir string, specs []adapter.Spec, maxBackups int) (ApplyResult, e
 	cfg["inferenceGatewayBaseUrl"] = endpoint.Origin
 	cfg["inferenceGatewayApiKey"] = specs[0].APIKey
 	cfg["inferenceGatewayAuthScheme"] = authScheme
+	selected := make(map[string]bool, len(specs))
 	models := make([]any, 0, len(specs))
 	for _, spec := range specs {
+		selected[adapter.NormalizeModelKey(spec.ModelID)] = true
 		entry := map[string]any{"name": spec.ModelID}
 		if tier := modelFamilyTier(spec.ModelID); tier != "" {
 			entry["anthropicFamilyTier"] = tier
 		}
 		models = append(models, entry)
+	}
+	// Keep models the user added inside Claude Desktop that are not part of
+	// this selection so reconfiguring does not wipe them; drop entries that
+	// refer to a selected model (e.g. "GPT 6.3 Astra" vs "gpt-6.3-astra") or
+	// duplicate each other so no model appears twice.
+	if existing, ok := cfg["inferenceModels"].([]any); ok {
+		seen := make(map[string]bool, len(specs))
+		for _, item := range existing {
+			entry, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			name, _ := entry["name"].(string)
+			key := adapter.NormalizeModelKey(name)
+			if key == "" || selected[key] || seen[key] {
+				continue
+			}
+			seen[key] = true
+			models = append(models, entry)
+		}
 	}
 	cfg["inferenceModels"] = models
 

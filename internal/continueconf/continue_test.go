@@ -199,3 +199,95 @@ func TestApplyManyAppendsOnlyNewModel(t *testing.T) {
 	require.Equal(t, "model-a", models[0].(map[string]any)["model"])
 	require.Equal(t, "model-b", models[1].(map[string]any)["model"])
 }
+
+func TestApplyMatchesManualEntryByNormalizedNameSameEndpoint(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	existing := `name: My Config
+version: 0.0.1
+schema: v1
+models:
+  - name: GPT 6.3 Astra
+    provider: openai
+    model: GPT 6.3 Astra
+    apiBase: https://gateway.example.com/v1
+    apiKey: sk-old
+  - name: Local
+    provider: ollama
+    model: llama3
+    apiBase: http://localhost:11434
+`
+	require.NoError(t, os.WriteFile(path, []byte(existing), 0600))
+
+	res, err := Apply(dir, adapter.Spec{ModelID: "gpt-6.3-astra", APIKey: "sk-new", Endpoint: testEndpoint(t)}, 3)
+	require.NoError(t, err)
+	require.Equal(t, "updated", res.Action)
+	require.Equal(t, 1, res.Updated)
+	require.Equal(t, 0, res.Added)
+
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var cfg map[string]any
+	require.NoError(t, yaml.Unmarshal(data, &cfg))
+	models := cfg["models"].([]any)
+	require.Len(t, models, 2)
+	updated := models[0].(map[string]any)
+	require.Equal(t, "gpt-6.3-astra", updated["model"])
+	require.Equal(t, "sk-new", updated["apiKey"])
+}
+
+func TestApplyKeepsOtherProviderWithSameModel(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	existing := `name: My Config
+version: 0.0.1
+schema: v1
+models:
+  - name: Official
+    provider: anthropic
+    model: claude-opus-5-6
+    apiBase: https://api.anthropic.com/v1
+    apiKey: sk-other
+`
+	require.NoError(t, os.WriteFile(path, []byte(existing), 0600))
+
+	res, err := Apply(dir, adapter.Spec{ModelID: "claude-opus-5-6", APIKey: "sk-new", Endpoint: testEndpoint(t)}, 3)
+	require.NoError(t, err)
+	require.Equal(t, "appended", res.Action)
+	require.Equal(t, 1, res.Added)
+	data, _ := os.ReadFile(path)
+	var cfg map[string]any
+	require.NoError(t, yaml.Unmarshal(data, &cfg))
+	models := cfg["models"].([]any)
+	require.Len(t, models, 2)
+	require.Equal(t, "sk-other", models[0].(map[string]any)["apiKey"])
+}
+
+func TestApplyDeduplicatesExistingModelEntries(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	existing := `name: My Config
+version: 0.0.1
+schema: v1
+models:
+  - name: GPT 6.3 Astra
+    provider: openai
+    model: gpt-6.3-astra
+    apiBase: https://gateway.example.com/v1
+    apiKey: sk-first
+  - name: GPT-6.3-Astra
+    provider: openai
+    model: GPT-6.3-Astra
+    apiBase: https://old.example.com/v1
+    apiKey: sk-dup
+`
+	require.NoError(t, os.WriteFile(path, []byte(existing), 0600))
+
+	res, err := Apply(dir, adapter.Spec{ModelID: "gpt-6.3-astra", APIKey: "sk-new", Endpoint: testEndpoint(t)}, 3)
+	require.NoError(t, err)
+	require.Equal(t, "updated", res.Action)
+	data, _ := os.ReadFile(path)
+	var cfg map[string]any
+	require.NoError(t, yaml.Unmarshal(data, &cfg))
+	require.Len(t, cfg["models"].([]any), 1)
+}

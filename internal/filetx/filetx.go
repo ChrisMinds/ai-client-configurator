@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -48,6 +49,30 @@ func fileMode(src string, fallback os.FileMode) os.FileMode {
 func timestampSuffix() string {
 	// Deliberately local and collision-safe enough for a desktop tool.
 	return timeNow().Format("20060102-150405") + "-" + randomSuffix()
+}
+
+// NewBackupSuffix returns a fresh timestamp+random suffix in the same format
+// used by backup file names, so sibling backups can be paired by suffix.
+func NewBackupSuffix() string {
+	return timestampSuffix()
+}
+
+// BackupSuffix extracts the suffix after the backup marker from a backup path,
+// or returns "" when the name follows a different convention.
+func BackupSuffix(path string) string {
+	if strings.TrimSpace(path) == "" {
+		return ""
+	}
+	base := filepath.Base(path)
+	idx := strings.Index(base, backupMarker)
+	if idx < 0 {
+		return ""
+	}
+	suffix := base[idx+len(backupMarker):]
+	if !backupSuffixPattern.MatchString(suffix) {
+		return ""
+	}
+	return suffix
 }
 
 func pruneBackups(dir, base string, keep int) {

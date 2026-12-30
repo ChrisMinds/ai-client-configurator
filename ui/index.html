@@ -19,7 +19,7 @@
       </div>
       <div class="brand-actions">
         <button id="openBackups" class="ghost update-btn">备份回滚</button>
-        <button id="checkUpdate" class="ghost update-btn">检查更新</button>
+        <button id="checkUpdate" class="ghost update-btn">检查更新<span id="updateDot" class="update-dot hidden"></span></button>
         <div class="brand-tag" id="appVersion">本机配置</div>
       </div>
     </header>
@@ -43,12 +43,12 @@
             <span class="step-no">2</span>
             <div class="step-title">
               <h2>接入地址与 Key</h2>
-              <p>填写地址与 Key</p>
+              <p>填写服务商提供的地址与密钥</p>
             </div>
           </div>
           <div class="step-body">
             <div id="endpoint" class="field">
-              <label>上游 Base URL</label>
+              <label>接口地址（Base URL）</label>
               <input id="baseUrlInput" type="text" placeholder="https://your-gateway.example.com/v1" autocomplete="off" />
             </div>
             <div class="key-mode">
@@ -57,11 +57,12 @@
             </div>
             <div id="sharedKey" class="field key-row">
               <div class="key-input">
-                <label>统一 API Key</label>
+                <label>密钥（API Key）</label>
                 <input id="sharedKeyInput" type="password" placeholder="sk-..." autocomplete="off" />
               </div>
               <button id="loadModels">验证并获取模型</button>
             </div>
+            <div id="modelStatus" class="model-status hidden"></div>
             <div id="modelList" class="model-list"></div>
           </div>
         </section>
@@ -167,17 +168,106 @@
     </div>
   </div>
 
+  <div id="advancedModal" class="modal hidden">
+    <div class="modal-card advanced-card">
+      <div class="modal-head">
+        <div>
+          <h3 id="advancedTitle">WorkBuddy 模型高级配置</h3>
+          <p>仅应用于当前这一个模型；不同模型可分别配置，未配置的模型仍按默认方式写入。</p>
+        </div>
+        <button id="advancedClose" class="ghost" type="button">关闭</button>
+      </div>
+      <div class="advanced-body">
+        <div id="advForm" class="advanced-form">
+          <div class="adv-section">
+            <div class="adv-section-title">能力</div>
+            <div class="adv-checks">
+              <label title="模型能否调用工具/函数（多数模型支持）"><input type="checkbox" id="advToolCall" /> 工具调用</label>
+              <label title="模型能否识别图片输入"><input type="checkbox" id="advImages" /> 图片输入</label>
+              <label title="模型是否支持思考/推理"><input type="checkbox" id="advReasoning" /> 思考模式</label>
+              <label title="只输出思考结果，不输出普通回答"><input type="checkbox" id="advOnlyReasoning" /> 仅思考模式</label>
+              <label title="允许在对话中关闭思考"><input type="checkbox" id="advCanDisableThinking" /> 允许关闭思考</label>
+              <label title="原样使用接口地址，不自动补 /chat/completions"><input type="checkbox" id="advCustomProtocol" /> 自定义协议</label>
+              <label title="改用 OpenAI Responses API（/responses）"><input type="checkbox" id="advResponsesApi" /> OpenAI Responses API</label>
+            </div>
+          </div>
+          <div class="adv-section">
+            <div class="adv-section-title">思考强度</div>
+            <div class="field adv-effort-select">
+              <label for="advDefaultEffort">默认思考强度</label>
+              <select id="advDefaultEffort">
+                <option value="">自动（使用请求层默认值）</option>
+                <option value="low">低</option>
+                <option value="medium">中</option>
+                <option value="high">高</option>
+                <option value="xhigh">超高</option>
+                <option value="max">极致</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>支持的思考强度</label>
+              <div class="adv-efforts">
+                <label><input type="checkbox" class="adv-effort" value="low" /> 低</label>
+                <label><input type="checkbox" class="adv-effort" value="medium" /> 中</label>
+                <label><input type="checkbox" class="adv-effort" value="high" /> 高</label>
+                <label><input type="checkbox" class="adv-effort" value="xhigh" /> 超高</label>
+                <label><input type="checkbox" class="adv-effort" value="max" /> 极致</label>
+              </div>
+            </div>
+          </div>
+          <div class="adv-section">
+            <div class="adv-section-title">上下文与输出</div>
+            <div class="adv-token-grid">
+              <div class="field">
+                <label for="advMaxInput">输入 token 上限</label>
+                <input id="advMaxInput" type="number" min="1" step="1" placeholder="使用提供商默认值" autocomplete="off" />
+                <div class="adv-presets">
+                  <button type="button" data-target="advMaxInput" data-value="32768">32K</button>
+                  <button type="button" data-target="advMaxInput" data-value="65536">64K</button>
+                  <button type="button" data-target="advMaxInput" data-value="128000">128K</button>
+                  <button type="button" data-target="advMaxInput" data-value="262144">256K</button>
+                </div>
+              </div>
+              <div class="field">
+                <label for="advMaxOutput">输出 token 上限</label>
+                <input id="advMaxOutput" type="number" min="1" step="1" placeholder="使用提供商默认值" autocomplete="off" />
+                <div class="adv-presets">
+                  <button type="button" data-target="advMaxOutput" data-value="8192">8K</button>
+                  <button type="button" data-target="advMaxOutput" data-value="16384">16K</button>
+                  <button type="button" data-target="advMaxOutput" data-value="32768">32K</button>
+                  <button type="button" data-target="advMaxOutput" data-value="65536">64K</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <span id="advHint" class="count">不懂可保持默认；「使用推荐」会按模型自动设置能力</span>
+        <button id="advancedRecommend" class="ghost" type="button">使用推荐</button>
+        <button id="advancedReset" class="ghost" type="button">恢复默认</button>
+        <button id="advancedCancel" class="ghost" type="button">取消</button>
+        <button id="advancedSave" class="primary" type="button">保存</button>
+      </div>
+    </div>
+  </div>
+
   <div id="modelModal" class="modal hidden">
     <div class="modal-card">
       <div class="modal-head">
         <div>
           <h3 id="modalTitle">选择模型</h3>
-          <p>可多选，第一个勾选的模型作为默认模型；单模型客户端只写入默认模型。</p>
+          <p id="modalSub">勾选要使用的模型；用「默认」指定默认模型；WorkBuddy 可点「高级」或「按推荐设置能力」。</p>
         </div>
         <button id="modalClose" class="ghost">关闭</button>
       </div>
       <div class="modal-search">
         <input id="modalSearch" type="text" placeholder="搜索模型…" autocomplete="off" />
+      </div>
+      <div class="modal-toolbar">
+        <button id="modalSelectAll" type="button" class="ghost">全选</button>
+        <button id="modalRecommend" type="button" class="ghost hidden">按推荐设置能力</button>
+        <span class="modal-toolbar-hint">「默认」决定单模型客户端写入哪个模型</span>
       </div>
       <div id="modalList" class="modal-list"></div>
       <div class="modal-foot">

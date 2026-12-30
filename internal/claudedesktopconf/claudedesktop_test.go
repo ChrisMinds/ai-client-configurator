@@ -157,3 +157,46 @@ func TestModelFamilyTier(t *testing.T) {
 	require.Equal(t, "haiku", modelFamilyTier("claude-haiku-4-5-20251001"))
 	require.Equal(t, "", modelFamilyTier("gpt-4o"))
 }
+
+func TestApplyManyPreservesExtraInferenceModels(t *testing.T) {
+	dir := t.TempDir()
+	id := "55555555-5555-4555-8555-555555555555"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "_meta.json"), []byte(`{"appliedId":"`+id+`","entries":[]}`), 0600))
+	cfgPath := filepath.Join(dir, id+".json")
+	existing := `{"inferenceProvider":"gateway","inferenceGatewayBaseUrl":"https://gateway.example.com","inferenceModels":[{"name":"user-added","anthropicFamilyTier":"sonnet"},{"name":"claude-opus-5-6"}]}`
+	require.NoError(t, os.WriteFile(cfgPath, []byte(existing), 0600))
+
+	ep := testEndpoint(t)
+	_, err := ApplyMany(dir, []adapter.Spec{{ModelID: "claude-opus-5-6", APIKey: "sk-test", Endpoint: ep}}, 3)
+	require.NoError(t, err)
+
+	cfg := readJSON(t, cfgPath)
+	models, _ := cfg["inferenceModels"].([]any)
+	require.Len(t, models, 2)
+	first, _ := models[0].(map[string]any)
+	second, _ := models[1].(map[string]any)
+	require.Equal(t, "claude-opus-5-6", first["name"])
+	require.Equal(t, "user-added", second["name"])
+	require.Equal(t, "sonnet", second["anthropicFamilyTier"])
+}
+
+func TestApplyManyDeduplicatesNormalizedModels(t *testing.T) {
+	dir := t.TempDir()
+	id := "66666666-6666-4666-8666-666666666666"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "_meta.json"), []byte(`{"appliedId":"`+id+`","entries":[]}`), 0600))
+	cfgPath := filepath.Join(dir, id+".json")
+	existing := `{"inferenceProvider":"gateway","inferenceGatewayBaseUrl":"https://gateway.example.com","inferenceModels":[{"name":"GPT 6.3 Astra"},{"name":"gpt-6.3-astra"},{"name":"user-added"},{"name":"User Added"}]}`
+	require.NoError(t, os.WriteFile(cfgPath, []byte(existing), 0600))
+
+	ep := testEndpoint(t)
+	_, err := ApplyMany(dir, []adapter.Spec{{ModelID: "gpt-6.3-astra", APIKey: "sk-test", Endpoint: ep}}, 3)
+	require.NoError(t, err)
+
+	cfg := readJSON(t, cfgPath)
+	models, _ := cfg["inferenceModels"].([]any)
+	require.Len(t, models, 2)
+	first, _ := models[0].(map[string]any)
+	second, _ := models[1].(map[string]any)
+	require.Equal(t, "gpt-6.3-astra", first["name"])
+	require.Equal(t, "user-added", second["name"])
+}

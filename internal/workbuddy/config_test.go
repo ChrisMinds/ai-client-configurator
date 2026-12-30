@@ -1,6 +1,8 @@
 package workbuddy
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -138,4 +140,221 @@ func TestApplyManyConflictLeavesFileUntouched(t *testing.T) {
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, existing, string(data))
+}
+
+func TestApplyUpdatePreservesUserFieldsAndHonorsMaxTokens(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "models.json")
+	existing := `[{"id":"demo","name":"Old","vendor":"Custom","url":"https://gateway.example.com/v1/","apiKey":"sk-old","supportsImages":true,"supportsReasoning":true,"maxInputTokens":64000,"maxOutputTokens":4096}]`
+	require.NoError(t, os.WriteFile(path, []byte(existing), 0600))
+
+	result, err := Apply(path, ModelSpec{ID: "demo", Name: "New", Endpoint: testEndpointURL, APIKey: "sk-new", MaxTokens: 2048}, 3)
+	require.NoError(t, err)
+	require.Equal(t, "updated", result.Action)
+
+	entries, err := loadRawEntries(path)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	entry := entries[0]
+	require.Equal(t, "New", entry["name"])
+	require.Equal(t, "sk-new", entry["apiKey"])
+	require.Equal(t, "2048", fmt.Sprint(entry["maxOutputTokens"]))
+	require.Equal(t, true, entry["supportsImages"])
+	require.Equal(t, true, entry["supportsReasoning"])
+	require.Equal(t, "64000", fmt.Sprint(entry["maxInputTokens"]))
+}
+
+func intPtr(v int) *int { return &v }
+
+func readEntriesStandard(t *testing.T, path string) []map[string]any {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var entries []map[string]any
+	require.NoError(t, json.Unmarshal(data, &entries))
+	return entries
+}
+
+func TestApplyWithAdvancedOptions(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "models.json")
+	opts := &Options{
+		SupportsToolCall:   true,
+		SupportsImages:     true,
+		SupportsReasoning:  true,
+		OnlyReasoning:      true,
+		CanDisableThinking: false,
+		UseCustomProtocol:  true,
+		UseResponsesAPI:    true,
+		DefaultEffort:      "high",
+		SupportedEfforts:   []string{"max", "low", "high"},
+		MaxInputTokens:     intPtr(200000),
+		MaxOutputTokens:    intPtr(32768),
+	}
+	result, err := Apply(path, ModelSpec{ID: "demo", Name: "Demo", Endpoint: testEndpointURL, APIKey: "sk-test", Options: opts}, 3)
+	require.NoError(t, err)
+	require.Equal(t, "created", result.Action)
+
+	entries := readEntriesStandard(t, path)
+	require.Len(t, entries, 1)
+	entry := entries[0]
+	require.Equal(t, true, entry["supportsToolCall"])
+	require.Equal(t, true, entry["supportsImages"])
+	require.Equal(t, true, entry["supportsReasoning"])
+	require.Equal(t, true, entry["onlyReasoning"])
+	require.Equal(t, true, entry["useCustomProtocol"])
+	require.Equal(t, "openai-responses", entry["api"])
+	require.Equal(t, float64(200000), entry["maxInputTokens"])
+	require.Equal(t, float64(32768), entry["maxOutputTokens"])
+	reasoning, ok := entry["reasoning"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "high", reasoning["defaultEffort"])
+	require.Equal(t, []any{"low", "high", "max"}, reasoning["supportedEfforts"])
+	require.Equal(t, false, reasoning["canDisableThinking"])
+}
+
+func TestApplyOptionsOverwritesControlledFieldsAndClearsStale(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "models.json")
+	existing := `[{"id":"demo","name":"Demo","vendor":"Custom","url":"https://gateway.example.com/v1","apiKey":"sk-old","supportsToolCall":true,"supportsImages":true,"supportsReasoning":true,"onlyReasoning":true,"reasoning":{"defaultEffort":"high","supportedEfforts":["high"],"canDisableThinking":false},"useCustomProtocol":true,"api":"openai-responses","maxInputTokens":123,"maxOutputTokens":456,"temperature":0.7,"custom":"keep"}]`
+	require.NoError(t, os.WriteFile(path, []byte(existing), 0600))
+
+	opts := &Options{
+		SupportsToolCall:   true,
+		SupportsImages:     false,
+		SupportsReasoning:  false,
+		OnlyReasoning:      true,
+		CanDisableThinking: false,
+		UseCustomProtocol:  false,
+		UseResponsesAPI:    false,
+		DefaultEffort:      "max",
+		SupportedEfforts:   []string{"max"},
+	}
+	result, err := Apply(path, ModelSpec{ID: "demo", Name: "Renamed", Endpoint: testEndpointURL, APIKey: "sk-new", Options: opts}, 3)
+	require.NoError(t, err)
+	require.Equal(t, "updated", result.Action)
+
+	entries := readEntriesStandard(t, path)
+	entry := entries[0]
+	require.Equal(t, "Renamed", entry["name"])
+	require.Equal(t, "sk-new", entry["apiKey"])
+	require.Equal(t, false, entry["supportsImages"])
+	require.Equal(t, false, entry["supportsReasoning"])
+	require.Equal(t, false, entry["useCustomProtocol"])
+	_, hasOnly := entry["onlyReasoning"]
+	_, hasReasoning := entry["reasoning"]
+	_, hasAPI := entry["api"]
+	_, hasInput := entry["maxInputTokens"]
+	_, hasOutput := entry["maxOutputTokens"]
+	require.False(t, hasOnly)
+	require.False(t, hasReasoning)
+	require.False(t, hasAPI)
+	require.False(t, hasInput)
+	require.False(t, hasOutput)
+	require.Equal(t, 0.7, entry["temperature"])
+	require.Equal(t, "keep", entry["custom"])
+}
+
+func TestApplyOptionsValidationLeavesFileUntouched(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "models.json")
+	existing := `[{"id":"demo","name":"Demo","vendor":"Custom","url":"https://gateway.example.com/v1","apiKey":"sk-old"}]`
+	require.NoError(t, os.WriteFile(path, []byte(existing), 0600))
+
+	_, err := Apply(path, ModelSpec{ID: "demo", Name: "Demo", Endpoint: testEndpointURL, APIKey: "sk-new", Options: &Options{DefaultEffort: "extreme"}}, 3)
+	require.ErrorContains(t, err, "不支持的默认思考强度")
+	_, err = Apply(path, ModelSpec{ID: "demo", Name: "Demo", Endpoint: testEndpointURL, APIKey: "sk-new", Options: &Options{MaxInputTokens: intPtr(0)}}, 3)
+	require.ErrorContains(t, err, "输入 token 上限")
+	_, err = Apply(path, ModelSpec{ID: "demo", Name: "Demo", Endpoint: testEndpointURL, APIKey: "sk-new", Options: &Options{SupportedEfforts: []string{"ultra"}}}, 3)
+	require.ErrorContains(t, err, "不支持的思考强度")
+	data, readErr := os.ReadFile(path)
+	require.NoError(t, readErr)
+	require.Equal(t, existing, string(data))
+}
+
+func TestApplyManyPerModelOptionsIndependent(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "models.json")
+	specs := []ModelSpec{
+		{
+			ID: "model-a", Name: "model-a", Endpoint: testEndpointURL, APIKey: "sk-test",
+			Options: &Options{
+				SupportsToolCall: true, SupportsImages: true, SupportsReasoning: true,
+				DefaultEffort: "high", SupportedEfforts: []string{"low", "high"},
+				MaxInputTokens: intPtr(65536), MaxOutputTokens: intPtr(16384),
+			},
+		},
+		{ID: "model-b", Name: "model-b", Endpoint: testEndpointURL, APIKey: "sk-test"},
+	}
+	_, err := ApplyMany(path, specs, 3)
+	require.NoError(t, err)
+	entries := readEntriesStandard(t, path)
+	require.Len(t, entries, 2)
+	a := entries[0]
+	b := entries[1]
+	require.Equal(t, true, a["supportsImages"])
+	require.Equal(t, true, a["supportsReasoning"])
+	require.Equal(t, "high", a["reasoning"].(map[string]any)["defaultEffort"])
+	require.Equal(t, float64(65536), a["maxInputTokens"])
+	require.Equal(t, false, b["supportsImages"])
+	require.Equal(t, false, b["supportsReasoning"])
+	require.Equal(t, float64(128000), b["maxInputTokens"])
+	require.Equal(t, float64(8192), b["maxOutputTokens"])
+	_, hasBReasoning := b["reasoning"]
+	require.False(t, hasBReasoning)
+}
+
+func TestApplyMatchesManualEntryByNormalizedNameSameEndpoint(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "models.json")
+	existing := `[{"id":"manual-1","name":"GPT 6.3 Astra","vendor":"Custom","url":"https://gateway.example.com/v1","apiKey":"sk-old","temperature":0.3}]`
+	require.NoError(t, os.WriteFile(path, []byte(existing), 0600))
+
+	result, err := Apply(path, ModelSpec{ID: "gpt-6.3-astra", Name: "gpt-6.3-astra", Endpoint: testEndpointURL, APIKey: "sk-new"}, 3)
+	require.NoError(t, err)
+	require.Equal(t, "updated", result.Action)
+	require.Equal(t, 1, result.Updated)
+	require.Equal(t, 0, result.Added)
+
+	entries, err := loadRawEntries(path)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	require.Equal(t, "gpt-6.3-astra", entries[0]["id"])
+	require.Equal(t, "sk-new", entries[0]["apiKey"])
+	require.Equal(t, "0.3", fmt.Sprint(entries[0]["temperature"]))
+}
+
+func TestApplyRewritesSameModelOnOlderCustomEndpoint(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "models.json")
+	existing := `[{"id":"GPT-6.3-Astra","name":"GPT-6.3-Astra","vendor":"Custom","url":"https://old-gateway.example.com/v1","apiKey":"sk-old"}]`
+	require.NoError(t, os.WriteFile(path, []byte(existing), 0600))
+
+	result, err := Apply(path, ModelSpec{ID: "gpt-6.3-astra", Name: "gpt-6.3-astra", Endpoint: testEndpointURL, APIKey: "sk-new"}, 3)
+	require.NoError(t, err)
+	require.Equal(t, "updated", result.Action)
+	entries := readEntriesStandard(t, path)
+	require.Len(t, entries, 1)
+	require.Equal(t, testEndpointURL, entries[0]["url"])
+	require.Equal(t, "sk-new", entries[0]["apiKey"])
+}
+
+func TestApplyDeduplicatesExistingEntriesForSameModel(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "models.json")
+	existing := `[
+		{"id":"gpt-6.3-astra","name":"GPT 6.3 Astra","vendor":"Custom","url":"https://gateway.example.com/v1","apiKey":"sk-first"},
+		{"id":"GPT-6.3-Astra","name":"GPT 6.3 Astra","vendor":"Custom","url":"https://old.example.com/v1","apiKey":"sk-dup"},
+		{"id":"other","name":"Other","vendor":"OpenAI","url":"https://example.invalid/v1","apiKey":"sk-other"}
+	]`
+	require.NoError(t, os.WriteFile(path, []byte(existing), 0600))
+
+	result, err := Apply(path, ModelSpec{ID: "gpt-6.3-astra", Name: "gpt-6.3-astra", Endpoint: testEndpointURL, APIKey: "sk-new"}, 3)
+	require.NoError(t, err)
+	require.Equal(t, "updated", result.Action)
+	entries := readEntriesStandard(t, path)
+	require.Len(t, entries, 2)
+	require.Equal(t, "gpt-6.3-astra", entries[0]["id"])
+	require.Equal(t, "sk-new", entries[0]["apiKey"])
+	require.Equal(t, "other", entries[1]["id"])
 }

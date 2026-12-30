@@ -8,6 +8,7 @@ import (
 	"net"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -452,7 +453,7 @@ func (r *runner) waitStep(ctx context.Context, id string, step Step) error {
 			detail := ""
 			if step.Until == "gone" {
 				if visibleText, _ := r.cdp.textOf(step.Selector, 240); visibleText != "" {
-					detail = "：" + visibleText
+					detail = "：" + redactSecrets(visibleText)
 				}
 			}
 			if err != nil {
@@ -551,4 +552,17 @@ func renderTemplate(text string, vars map[string]string) string {
 		text = strings.ReplaceAll(text, "{"+k+"}", v)
 	}
 	return text
+}
+
+var secretTokenPattern = regexp.MustCompile(`(?i)(?:sk|ak|key|token)[-_][A-Za-z0-9][A-Za-z0-9_-]{5,}`)
+
+// redactSecrets removes key-looking tokens from page text before it is placed
+// into an error message, keeping credentials out of logs and UI results.
+func redactSecrets(text string) string {
+	return secretTokenPattern.ReplaceAllStringFunc(text, func(match string) string {
+		if idx := strings.IndexAny(match, "-_"); idx > 0 {
+			return match[:idx] + "-****"
+		}
+		return "sk-****"
+	})
 }

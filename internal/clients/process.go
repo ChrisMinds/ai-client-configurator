@@ -179,13 +179,28 @@ func runningExecutableDir(client Client) string {
 		exe := windows.UTF16ToString(entry.ExeFile[:])
 		if processNameMatches(exe, stems) {
 			if path := processImagePath(entry.ProcessID); path != "" {
-				return filepath.Dir(path)
+				if processImageMatchesClient(client.ID, exe, path, stems) {
+					return filepath.Dir(path)
+				}
 			}
 		}
 		if err := windows.Process32Next(snapshot, &entry); err != nil {
 			return ""
 		}
 	}
+}
+
+// processImageMatchesClient filters out same-named images that belong to a
+// different product: Claude Code must never adopt a running Claude Desktop
+// (MSIX) claude.exe process.
+func processImageMatchesClient(clientID, exeName, imagePath string, stems []string) bool {
+	if !processNameMatches(exeName, stems) {
+		return false
+	}
+	if clientID == "claude-code" && isClaudeDesktopImagePath(imagePath) {
+		return false
+	}
+	return true
 }
 
 func processImagePath(pid uint32) string {

@@ -67,3 +67,11 @@ func TestCompareClientVersion(t *testing.T) {
 		require.Equal(t, c.want, CompareClientVersion(c.detected, c.verified), "%q vs %q", c.detected, c.verified)
 	}
 }
+
+func TestNormalizeAndCompareModelIdentity(t *testing.T) {
+	require.Equal(t, "gpt6.3astra", NormalizeModelKey(" GPT 6.3 Astra "))
+	require.True(t, SameModelIdentity("GPT 6.3 Astra", "gpt-6.3-astra"))
+	require.True(t, SameModelIdentity("gpt_6.3_astra", "gpt-6.3-astra"))
+	require.False(t, SameModelIdentity("", ""))
+	require.False(t, SameModelIdentity("gpt-6.3-astra", "gpt-6.3-astra-2"))
+}

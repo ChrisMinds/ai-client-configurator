@@ -372,26 +372,74 @@ func (c *Client) DownloadAndVerify(ctx context.Context, info Info, destDir strin
 	return final, nil
 }
 
-const applyScript = `param([int]$WaitPid, [string]$Source, [string]$Target)
+const applyScript = `param([int]$WaitPid, [string]$Source, [string]$Target, [string]$ResultPath)
 $deadline = (Get-Date).AddSeconds(60)
 while ((Get-Process -Id $WaitPid -ErrorAction SilentlyContinue) -and ((Get-Date) -lt $deadline)) {
     Start-Sleep -Milliseconds 300
 }
+$old = $Target + '.aicc-old'
+if (Test-Path -LiteralPath $Target) {
+    try { Copy-Item -LiteralPath $Target -Destination $old -Force -ErrorAction Stop } catch { }
+}
 $done = $false
+$lastError = ''
 for ($i = 0; $i -lt 30 -and -not $done; $i++) {
     try {
         Copy-Item -LiteralPath $Source -Destination $Target -Force -ErrorAction Stop
         $done = $true
     } catch {
+        $lastError = $_.Exception.Message
         Start-Sleep -Milliseconds 500
     }
 }
 if ($done) {
+    Remove-Item -LiteralPath $ResultPath -Force -ErrorAction SilentlyContinue
     Start-Process -FilePath $Target | Out-Null
+    Remove-Item -LiteralPath $Source -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
+} else {
+    if (-not (Test-Path -LiteralPath $Target) -and (Test-Path -LiteralPath $old)) {
+        try { Copy-Item -LiteralPath $old -Destination $Target -Force -ErrorAction SilentlyContinue } catch { }
+    }
+    try {
+        Set-Content -LiteralPath $ResultPath -Value ('替换程序文件失败：' + $lastError) -Encoding UTF8 -ErrorAction Stop
+    } catch { }
 }
-Remove-Item -LiteralPath $Source -Force -ErrorAction SilentlyContinue
-Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
 `
+
+// DefaultUpdateDir returns the per-user cache directory holding downloaded
+// update packages and the apply helper script.
+func DefaultUpdateDir() string {
+	cacheDir, err := os.UserCacheDir()
+	if err != nil {
+		cacheDir = os.TempDir()
+	}
+	return filepath.Join(cacheDir, "ai-client-configurator", "updates")
+}
+
+// ApplyResultPath is the marker file the apply script writes when replacing
+// the executable fails, so the next launch can explain what happened.
+func ApplyResultPath(dir string) string {
+	return filepath.Join(dir, "apply-result.txt")
+}
+
+// TakeApplyFailure reads and removes the failure marker left by the last
+// self-update attempt. An empty string means there was no failure recorded.
+func TakeApplyFailure() string {
+	return takeApplyFailureFrom(DefaultUpdateDir())
+}
+
+func takeApplyFailureFrom(dir string) string {
+	path := ApplyResultPath(dir)
+	data, err := os.ReadFile(path)
+	_ = os.Remove(path)
+	if err != nil {
+		return ""
+	}
+	text := strings.TrimSpace(string(data))
+	text = strings.TrimPrefix(text, "\ufeff")
+	return strings.TrimSpace(text)
+}
 
 // WriteApplyScript writes the helper PowerShell script that waits for the
 // current process to exit, replaces the executable and relaunches it.
@@ -400,7 +448,7 @@ func WriteApplyScript(path string) error {
 }
 
 // LaunchApplyScript starts the helper hidden and detaches from it.
-func LaunchApplyScript(scriptPath string, waitPID int, source, target string) error {
+func LaunchApplyScript(scriptPath, resultPath string, waitPID int, source, target string) error {
 	cmd := exec.Command(
 		"powershell.exe",
 		"-NoProfile",
@@ -411,6 +459,7 @@ func LaunchApplyScript(scriptPath string, waitPID int, source, target string) er
 		"-WaitPid", strconv.Itoa(waitPID),
 		"-Source", source,
 		"-Target", target,
+		"-ResultPath", resultPath,
 	)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	if err := cmd.Start(); err != nil {

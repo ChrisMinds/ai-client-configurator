@@ -112,3 +112,19 @@ func TestApplyPreservesComments(t *testing.T) {
 	require.Contains(t, string(data), "# aider settings")
 	require.Contains(t, string(data), "dark-mode: true")
 }
+
+func TestApplyRefusesNonMappingTopLevel(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".aider.conf.yml")
+	existing := "- item-one\n- item-two\n"
+	require.NoError(t, os.WriteFile(path, []byte(existing), 0600))
+
+	spec := adapter.Spec{ModelID: "gpt-4o", APIKey: "sk-test", Endpoint: testEndpoint(t)}
+	_, err := Apply(dir, spec, 3)
+	require.ErrorContains(t, err, "顶层不是映射")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, existing, string(data))
+	res := Inspect(path, testEndpoint(t))
+	require.Equal(t, adapter.StatusConfigUnreadable, res.Status)
+}

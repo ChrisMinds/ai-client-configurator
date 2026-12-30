@@ -1,6 +1,6 @@
 # AI 客户端配置器
 
-当前版本：V0.9.8
+当前版本：V0.9.12
 
 Windows 桌面工具（Go + Wails v2）：扫描本机已安装的 AI 编码客户端，把一个 OpenAI 兼容的第三方模型接口一键写入它们的配置。工具不绑定任何模型服务商，上游地址由使用者填写。
 
@@ -25,8 +25,8 @@ Claude Desktop 通过官方第三方推理模式接入：写入 `%LOCALAPPDATA%\
 
 ## 使用方式
 
-1. 填写上游 Base URL（`https://host` 或 `https://host/v1` 均可，工具会归一化；该地址会记住，下次启动自动填入）。
-2. 输入 API Key，验证并拉取可用模型；点击「选择模型」可多选，第一个勾选的作为默认模型。
+1. 填写接口地址（Base URL，`https://host` 或 `https://host/v1` 均可，工具会归一化；该地址会记住，下次启动自动填入）。
+2. 输入密钥（API Key），验证并拉取可用模型；点击「选择模型」勾选要用的模型，用每行的「默认」单选指定默认模型（首次勾选自动成为默认）。WorkBuddy 还可用「按推荐设置能力」一键填好能力，或点单个模型的「高级」微调。
 3. 勾选客户端，开始配置。
 
 ## 自动更新
@@ -46,7 +46,7 @@ Claude Desktop 通过官方第三方推理模式接入：写入 `%LOCALAPPDATA%\
 - 消除提示（推荐）：下载后先对压缩包右键 → 属性 → 勾选「解除锁定」→ 确定，再解压；若已解压，可对 exe 右键 → 属性 → 勾选「解除锁定」，或在 PowerShell 中执行：
 
 ```powershell
-Unblock-File -Path .\AI-Client-Configurator-V0.9.8.exe
+Unblock-File -Path .\AI-Client-Configurator-V0.9.12.exe
 ```
 
 每个新版本的 exe 哈希不同，升级后需要重新解除锁定。
@@ -54,20 +54,21 @@ Unblock-File -Path .\AI-Client-Configurator-V0.9.8.exe
 校验下载文件是否完整、未被篡改，可与发行版附件 `SHA256SUMS.txt` 对照：
 
 ```powershell
-Get-FileHash .\AI-Client-Configurator-V0.9.8.exe -Algorithm SHA256
+Get-FileHash .\AI-Client-Configurator-V0.9.12.exe -Algorithm SHA256
 ```
 
-输出哈希应与 `SHA256SUMS.txt` 中 `<sha256>  <文件名>` 的 `<sha256>` 一致（大小写不敏感），也可用 `certutil -hashfile .\AI-Client-Configurator-V0.9.8.exe SHA256`。
+输出哈希应与 `SHA256SUMS.txt` 中 `<sha256>  <文件名>` 的 `<sha256>` 一致（大小写不敏感），也可用 `certutil -hashfile .\AI-Client-Configurator-V0.9.12.exe SHA256`。
 
 ## 行为约定
 
-- API Key 只在本次运行内存中使用，不落盘、不持久化、不同步；只有上游 Base URL 会被记入 `%APPDATA%\ai-client-configurator\config.json`。
-- 模型多选按客户端能力分流：WorkBuddy、Continue、Claude Desktop 一次写入全部所选模型（默认模型为第一个勾选的）；Codex CLI、Claude Code、Aider 的配置契约只保存一个模型，仅写入默认模型，其余模型需在客户端内切换，结果中会明确提示。
+- API Key 只在本工具进程内存中使用，不写入本工具自身的配置文件或日志；按操作写入目标客户端后由对应客户端保存（客户端配置文件或用户环境变量，如 Codex 的 `AICC_API_KEY`），工具生成的备份文件会包含写入时的配置内容（含 Key），保存在对应客户端目录并最多保留 3 份。
+- 模型多选按客户端能力分流：WorkBuddy、Continue、Claude Desktop 一次写入全部所选模型（默认模型由「默认」单选指定）；Codex CLI、Claude Code、Aider 的配置契约只保存一个模型，仅写入默认模型，其余模型需在客户端内切换，结果中会明确提示。
 - 客户端安装在非常规目录时：检测会额外读取注册表卸载项的 `DisplayIcon` / `UninstallString`、`App Paths`，以及正在运行进程的可执行文件路径；仍找不到的可点击卡片上的「定位程序」手动选择 exe（如 WorkBuddy 装在 `D:\Apps\WorkBuddy\WorkBuddy.exe`），路径会记入本机配置，下次启动自动复用。
 - 配置检查只读结构，不提取、不展示已有凭据。
 - 写入前按客户端备份（同目录 `<文件名>.aicc-backup-<时间戳>`，最多 3 份），原子替换；保留无关字段与已有第三方配置，目标键已指向其他端点时报错不覆盖。配置结果区域提供「备份回滚」入口，可按客户端列出本工具创建的备份并恢复（恢复前会再次备份当前配置），界面只显示成功/失败。
 - Codex CLI 0.95.0 及更新版本写入 `wire_api = "responses"`，0.94.0 及更早版本根据 `codex --version` 自动写入 `wire_api = "chat"`。
-- 可选输出上限：CLI 支持 `--max-output-tokens=N`（默认不写入，不影响普通用户输出长度）；Claude Code、Continue、Aider 会在指定时写入对应配置，Codex CLI、Claude Desktop 无该配置项。
+- 输出上限：WorkBuddy 在按模型「高级」里设置输入/输出 token 上限；其他客户端的输出上限将随各自的高级配置提供，未设置时使用客户端默认。第三步不再放置全局输出上限，保持“确认 + 开始”的简洁。
+- WorkBuddy 选中后，「选择模型」弹层中每行显示能力标签（工具/图片/思考）与「默认」单选，右侧提供「高级」按钮按该模型单独配置工具调用、图片输入、思考模式、仅思考模式、允许关闭思考、自定义协议、OpenAI Responses API、默认/支持的思考强度以及输入/输出 token 上限；「按推荐设置能力」会按模型名称自动填好推荐配置，高级弹层内也有「使用推荐」。未配置的模型仍按保守默认写入并保留已有字段。
 - B/C 级（需手动或辅助配置）客户端卡片提供「配置引导」入口：弹层展示分步操作说明，并自动带入当前 Base URL 与已选默认模型，支持一键复制；「说明」按钮通过系统浏览器打开官方文档。
 - Trae IDE 页面自动化只对 `internal/pageauto/recipes/trae-ide.yaml` 中 `versions` 精确登记的版本运行，配置前需关闭 Trae；配方按步骤拆分，新版本界面未变时只要把版本 `extends` 到共享基配方，局部变化时用 `overrides` 只覆盖变化的步骤；未登记版本自动回退手动引导。
 - 一个客户端失败不影响其他客户端的独立事务，逐项报告结果。
@@ -76,7 +77,7 @@ Get-FileHash .\AI-Client-Configurator-V0.9.8.exe -Algorithm SHA256
 ## 隐私
 
 - 本工具不包含遥测、统计、崩溃上报或任何自动上传日志的功能。
-- API Key 只在内存中使用，不写入本工具的配置文件、日志或网络请求之外的任何位置；写入目标客户端配置后的保管方式由对应客户端决定。
+- API Key 只在本工具进程内存中使用，不写入本工具自身的配置文件、日志；按操作写入目标客户端后由对应客户端保管，工具备份文件含写入时的 Key 副本（保存在客户端目录，最多保留 3 份）。
 - 本机仅保存非秘密配置：上游 Base URL 与手动定位的客户端路径（`%APPDATA%\ai-client-configurator\config.json`）。
 - 网络请求只会发往：用户填写的上游 Base URL、自动更新检查的 `gitee.com`。
 - 详见 [PRIVACY.md](PRIVACY.md)。
@@ -94,7 +95,7 @@ Get-FileHash .\AI-Client-Configurator-V0.9.8.exe -Algorithm SHA256
 依赖：Go 1.26+（Windows）、WebView2 运行时。
 
 ```bash
-go build -trimpath -buildvcs=false -tags desktop,production -ldflags "-H windowsgui -s -w" -o bin/AI-Client-Configurator-V0.9.8.exe .
+go build -trimpath -buildvcs=false -tags desktop,production -ldflags "-H windowsgui -s -w" -o bin/AI-Client-Configurator-V0.9.12.exe .
 go test ./...
 ```
 

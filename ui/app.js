@@ -15,7 +15,31 @@ let currentEndpoint = '';
 let modalState = null;
 let updateInfo = null;
 let manualUpdateURL = '';
+let seenUpdateVersion = '';
+const UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 let guideClient = null;
+let configuring = false;
+let testingModel = false;
+const insecureAcknowledged = new Set();
+const WORKBUDDY_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+let workbuddyModelOptions = {};
+let advancedModel = '';
+
+function defaultWorkBuddyOptions() {
+  return {
+    supportsToolCall: true,
+    supportsImages: false,
+    supportsReasoning: false,
+    onlyReasoning: false,
+    canDisableThinking: true,
+    useCustomProtocol: false,
+    useResponsesApi: false,
+    defaultEffort: '',
+    supportedEfforts: [],
+    maxInputTokens: '128000',
+    maxOutputTokens: '8192',
+  };
+}
 
 document.addEventListener('DOMContentLoaded', async () => {
   if (!App) {
@@ -32,6 +56,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (e.target.id === 'updateModal') closeUpdateModal();
   };
   document.getElementById('loadModels').onclick = loadSharedModels;
+  document.getElementById('baseUrlInput').addEventListener('input', invalidateSharedModels);
+  document.getElementById('sharedKeyInput').addEventListener('input', invalidateSharedModels);
   document.getElementById('configure').onclick = configure;
   document.getElementById('testModel').onclick = testSharedModel;
   document.getElementById('openBackups').onclick = openBackupModal;
@@ -60,12 +86,38 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('guideModal').onclick = (e) => {
     if (e.target.id === 'guideModal') closeGuideModal();
   };
+  document.getElementById('advancedClose').onclick = closeAdvancedModal;
+  document.getElementById('advancedCancel').onclick = closeAdvancedModal;
+  document.getElementById('advancedSave').onclick = saveAdvancedModal;
+  document.getElementById('advancedReset').onclick = resetAdvancedModal;
+  document.getElementById('advancedModal').onclick = (e) => {
+    if (e.target.id === 'advancedModal') closeAdvancedModal();
+  };
+  document.getElementById('advReasoning').onchange = syncAdvancedControls;
+  document.getElementById('advancedRecommend').onclick = () => {
+    if (advancedModel) fillAdvancedModal(recommendWorkbuddyOptions(advancedModel));
+  };
+  document.getElementById('modalSelectAll').onclick = () => {
+    if (!modalState) return;
+    modalState.models.forEach((m) => {
+      if (!modalState.selected.includes(m)) modalState.selected.push(m);
+    });
+    renderModalList();
+  };
+  document.getElementById('modalRecommend').onclick = applyRecommendedWorkbuddy;
+  document.querySelectorAll('.adv-presets button').forEach((btn) => {
+    btn.onclick = () => {
+      const target = document.getElementById(btn.dataset.target);
+      if (target) target.value = btn.dataset.value;
+    };
+  });
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (modalState) closeModelPicker();
     if (!document.getElementById('guideModal').classList.contains('hidden')) closeGuideModal();
     if (!document.getElementById('backupModal').classList.contains('hidden')) closeBackupModal();
     if (!document.getElementById('updateModal').classList.contains('hidden')) closeUpdateModal();
+    if (!document.getElementById('advancedModal').classList.contains('hidden')) closeAdvancedModal();
   });
   document.querySelectorAll('input[name="keyMode"]').forEach((el) => {
     el.onchange = () => {
@@ -83,6 +135,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Older backends without Version keep the default tag.
   }
   try {
+    const pendingUpdateError = await App.PendingUpdateError();
+    if (pendingUpdateError) {
+      showUpdateModal({ kind: 'notice', title: '上次自动更新未完成', sub: '', message: pendingUpdateError });
+    }
+  } catch (err) {
+    // Older backends without this method simply skip the notice.
+  }
+  try {
     currentEndpoint = (await App.CurrentEndpoint()) || '';
   } catch (err) {
     currentEndpoint = '';
@@ -90,7 +150,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('baseUrlInput').value = currentEndpoint;
   await scan();
   checkUpdate(true);
+  setInterval(() => checkUpdate(true), UPDATE_CHECK_INTERVAL_MS);
 });
+
+function setUpdateDot(visible) {
+  document.getElementById('updateDot').classList.toggle('hidden', !visible);
+}
 
 function errorText(err) {
   return err && err.message ? err.message : String(err);
@@ -132,6 +197,10 @@ function showUpdateModal(state) {
     title.textContent = '检查更新';
     sub.textContent = '无法完成检查';
     body.textContent = state.message;
+  } else if (state.kind === 'notice') {
+    title.textContent = state.title || '提示';
+    sub.textContent = state.sub || '';
+    body.textContent = state.message || '';
   } else if (state.kind === 'available') {
     const info = state.info;
     updateInfo = info;
@@ -171,9 +240,16 @@ async function checkUpdate(silent) {
   }
   trigger.disabled = false;
   if (!info || !info.has_update) {
+    setUpdateDot(false);
     if (!silent) showUpdateModal({ kind: 'latest', current: info?.current || '', latest: info?.latest || '' });
     return;
   }
+  if (silent) {
+    if (info.latest !== seenUpdateVersion) setUpdateDot(true);
+    return;
+  }
+  seenUpdateVersion = info.latest;
+  setUpdateDot(false);
   showUpdateModal({ kind: 'available', info });
 }
 
@@ -282,6 +358,175 @@ function closeGuideModal() {
   document.getElementById('guideModal').classList.add('hidden');
 }
 
+function recommendWorkbuddyOptions(modelId) {
+  const id = String(modelId || '').toLowerCase();
+  const images = /claude|gpt|gemini|grok|vision|vl|omni|glm-4v|qwen.*vl/.test(id);
+  const reasoning = /claude|o1|o3|o4|deepseek-r1|deepseek.*think|qwen3|qwq|thinking|reason|r1|grok|glm-z1/.test(id);
+  return {
+    supportsToolCall: true,
+    supportsImages: images,
+    supportsReasoning: reasoning,
+    onlyReasoning: false,
+    canDisableThinking: true,
+    useCustomProtocol: false,
+    useResponsesApi: false,
+    defaultEffort: reasoning ? 'medium' : '',
+    supportedEfforts: reasoning ? ['low', 'medium', 'high'] : [],
+    maxInputTokens: '128000',
+    maxOutputTokens: '8192',
+  };
+}
+
+function applyRecommendedWorkbuddy() {
+  if (!modalState || !modalState.workbuddyAdvanced) return;
+  modalState.selected.forEach((m) => {
+    workbuddyModelOptions[m] = recommendWorkbuddyOptions(m);
+  });
+  renderModalList();
+  renderClients();
+  updatePreview();
+}
+
+function parseOptionalPositiveInt(raw) {
+  const text = String(raw ?? '').trim();
+  if (!text) return { value: null, valid: true };
+  const n = Number(text);
+  if (!Number.isInteger(n) || n <= 0) return { value: null, valid: false };
+  return { value: n, valid: true };
+}
+
+function cloneWorkbuddyOptions(opts) {
+  const base = defaultWorkBuddyOptions();
+  if (!opts) return base;
+  return {
+    ...base,
+    ...opts,
+    supportedEfforts: Array.isArray(opts.supportedEfforts) ? opts.supportedEfforts.slice() : [],
+  };
+}
+
+function fillAdvancedModal(opts) {
+  document.getElementById('advToolCall').checked = !!opts.supportsToolCall;
+  document.getElementById('advImages').checked = !!opts.supportsImages;
+  document.getElementById('advReasoning').checked = !!opts.supportsReasoning;
+  document.getElementById('advOnlyReasoning').checked = !!opts.onlyReasoning;
+  document.getElementById('advCanDisableThinking').checked = !!opts.canDisableThinking;
+  document.getElementById('advCustomProtocol').checked = !!opts.useCustomProtocol;
+  document.getElementById('advResponsesApi').checked = !!opts.useResponsesApi;
+  document.getElementById('advDefaultEffort').value = WORKBUDDY_EFFORTS.includes(opts.defaultEffort) ? opts.defaultEffort : '';
+  const selected = new Set(opts.supportedEfforts || []);
+  document.querySelectorAll('.adv-effort').forEach((el) => {
+    el.checked = selected.has(el.value);
+  });
+  document.getElementById('advMaxInput').value = opts.maxInputTokens ?? '';
+  document.getElementById('advMaxOutput').value = opts.maxOutputTokens ?? '';
+  syncAdvancedControls();
+}
+
+function readAdvancedFormRaw() {
+  return {
+    supportsToolCall: document.getElementById('advToolCall').checked,
+    supportsImages: document.getElementById('advImages').checked,
+    supportsReasoning: document.getElementById('advReasoning').checked,
+    onlyReasoning: document.getElementById('advOnlyReasoning').checked,
+    canDisableThinking: document.getElementById('advCanDisableThinking').checked,
+    useCustomProtocol: document.getElementById('advCustomProtocol').checked,
+    useResponsesApi: document.getElementById('advResponsesApi').checked,
+    defaultEffort: document.getElementById('advDefaultEffort').value,
+    supportedEfforts: Array.from(document.querySelectorAll('.adv-effort:checked')).map((el) => el.value),
+    maxInputTokens: document.getElementById('advMaxInput').value.trim(),
+    maxOutputTokens: document.getElementById('advMaxOutput').value.trim(),
+  };
+}
+
+function validateWorkbuddyOptions(raw) {
+  const opts = {
+    ...raw,
+    supportedEfforts: Array.isArray(raw.supportedEfforts) ? raw.supportedEfforts.slice() : [],
+  };
+  const input = parseOptionalPositiveInt(opts.maxInputTokens);
+  const output = parseOptionalPositiveInt(opts.maxOutputTokens);
+  if (!input.valid) return { error: '输入 token 上限需为正整数，或留空使用提供商默认' };
+  if (!output.valid) return { error: '输出 token 上限需为正整数，或留空使用提供商默认' };
+  if (!opts.supportsReasoning) {
+    opts.onlyReasoning = false;
+    opts.canDisableThinking = true;
+    opts.defaultEffort = '';
+    opts.supportedEfforts = [];
+  }
+  if (opts.defaultEffort && !WORKBUDDY_EFFORTS.includes(opts.defaultEffort)) {
+    return { error: '默认思考强度无效' };
+  }
+  return { options: opts };
+}
+
+function syncAdvancedControls() {
+  const on = document.getElementById('advReasoning').checked;
+  ['advOnlyReasoning', 'advCanDisableThinking', 'advDefaultEffort'].forEach((id) => {
+    document.getElementById(id).disabled = !on;
+  });
+  document.querySelectorAll('.adv-effort').forEach((el) => {
+    el.disabled = !on;
+  });
+}
+
+function openWorkbuddyModelAdvanced(model) {
+  advancedModel = model;
+  document.getElementById('advancedTitle').textContent = '高级配置 · ' + model;
+  fillAdvancedModal(cloneWorkbuddyOptions(workbuddyModelOptions[model]));
+  document.getElementById('advancedModal').classList.remove('hidden');
+}
+
+function closeAdvancedModal() {
+  document.getElementById('advancedModal').classList.add('hidden');
+  advancedModel = '';
+}
+
+function saveAdvancedModal() {
+  if (!advancedModel) return closeAdvancedModal();
+  const model = advancedModel;
+  const res = validateWorkbuddyOptions(readAdvancedFormRaw());
+  if (res.error) return alert(`${model}：${res.error}`);
+  workbuddyModelOptions[model] = res.options;
+  closeAdvancedModal();
+  if (modalState) renderModalList();
+  renderClients();
+  updatePreview();
+}
+
+function resetAdvancedModal() {
+  fillAdvancedModal(defaultWorkBuddyOptions());
+}
+
+function workbuddyOptionsPayload(opts) {
+  const input = parseOptionalPositiveInt(opts.maxInputTokens);
+  const output = parseOptionalPositiveInt(opts.maxOutputTokens);
+  return {
+    supports_tool_call: !!opts.supportsToolCall,
+    supports_images: !!opts.supportsImages,
+    supports_reasoning: !!opts.supportsReasoning,
+    only_reasoning: !!opts.onlyReasoning,
+    can_disable_thinking: !!opts.canDisableThinking,
+    use_custom_protocol: !!opts.useCustomProtocol,
+    use_responses_api: !!opts.useResponsesApi,
+    default_effort: opts.defaultEffort || '',
+    supported_efforts: (opts.supportedEfforts || []).slice(),
+    max_input_tokens: input.value,
+    max_output_tokens: output.value,
+  };
+}
+
+function workbuddyExtraOptions(id, modelIDs) {
+  if (id !== 'workbuddy' || !Array.isArray(modelIDs)) return {};
+  const out = {};
+  modelIDs.forEach((model) => {
+    const opts = workbuddyModelOptions[model];
+    if (opts) out[model] = workbuddyOptionsPayload(opts);
+  });
+  if (!Object.keys(out).length) return {};
+  return { workbuddy_model_options: out };
+}
+
 async function copyGuideValue(valueId, buttonId) {
   const value = document.getElementById(valueId).textContent.trim();
   const btn = document.getElementById(buttonId);
@@ -326,8 +571,13 @@ async function ensureEndpoint() {
   try {
     normalized = await App.SetEndpoint(raw);
   } catch (err) {
-    alert('Base URL 无效：' + (err && err.message ? err.message : String(err)));
+    alert('Base URL 设置失败：' + (err && err.message ? err.message : String(err)));
     return null;
+  }
+  const insecure = /^http:\/\//i.test(normalized) && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(normalized);
+  if (insecure && !insecureAcknowledged.has(normalized)) {
+    if (!confirm('当前上游地址使用 HTTP 明文连接，API Key 会以明文传输，确定继续吗？')) return null;
+    insecureAcknowledged.add(normalized);
   }
   input.value = normalized;
   if (normalized !== currentEndpoint) {
@@ -391,23 +641,49 @@ function modelSummary(list, placeholder) {
   return `${list[0]}（默认） +${list.length - 1} 个`;
 }
 
-function buildModelPicker(models, selectedList, onPick) {
+function buildModelPicker(models, selectedList, onPick, extra = {}) {
   const row = document.createElement('div');
   row.className = 'model-picker' + (selectedList.length ? ' has-value' : '');
-  const summary = document.createElement('span');
-  summary.className = 'model-summary';
-  summary.textContent = modelSummary(selectedList);
-  summary.title = selectedList.join('、');
-  row.appendChild(summary);
+  if (selectedList.length) {
+    const box = document.createElement('div');
+    box.className = 'model-selected';
+    selectedList.forEach((name, index) => {
+      const chip = document.createElement('span');
+      chip.className = 'model-chip' + (index === 0 ? ' default' : '');
+      chip.title = index === 0 ? `${name}（默认模型）` : name;
+      const text = document.createElement('span');
+      text.className = 'model-chip-name';
+      text.textContent = name;
+      chip.appendChild(text);
+      if (index === 0) {
+        const tag = document.createElement('span');
+        tag.className = 'model-chip-tag';
+        tag.textContent = '默认';
+        chip.appendChild(tag);
+      }
+      box.appendChild(chip);
+    });
+    row.appendChild(box);
+  } else {
+    const summary = document.createElement('span');
+    summary.className = 'model-summary';
+    summary.textContent = modelSummary(selectedList);
+    summary.title = selectedList.join('、');
+    row.appendChild(summary);
+  }
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.textContent = '选择模型';
   btn.onclick = (e) => {
     e.stopPropagation();
+    const workbuddyAdvanced = typeof extra.workbuddyAdvanced === 'function'
+      ? Boolean(extra.workbuddyAdvanced())
+      : Boolean(extra.workbuddyAdvanced);
     openModelPicker({
       title: '选择模型',
       models,
       selected: selectedList,
+      workbuddyAdvanced,
       onDone: onPick,
     });
   };
@@ -415,9 +691,17 @@ function buildModelPicker(models, selectedList, onPick) {
   return row;
 }
 
-function openModelPicker({ title, models, selected: current, onDone }) {
-  modalState = { models, selected: current.slice(), onDone };
+function openModelPicker({ title, models, selected: current, workbuddyAdvanced = false, onDone }) {
+  modalState = { models, selected: current.slice(), workbuddyAdvanced: Boolean(workbuddyAdvanced), onDone };
   document.getElementById('modalTitle').textContent = title;
+  const sub = document.getElementById('modalSub');
+  if (sub) {
+    sub.textContent = modalState.workbuddyAdvanced
+      ? '勾选要使用的模型；用「默认」指定默认模型；点「高级」或「按推荐设置能力」配置 WorkBuddy。'
+      : '勾选要使用的模型；用「默认」指定默认模型；单模型客户端只写入默认模型。';
+  }
+  const recommendBtn = document.getElementById('modalRecommend');
+  if (recommendBtn) recommendBtn.classList.toggle('hidden', !modalState.workbuddyAdvanced);
   document.getElementById('modalSearch').value = '';
   renderModalList();
   document.getElementById('modelModal').classList.remove('hidden');
@@ -445,8 +729,10 @@ function renderModalList() {
   filtered.forEach((m) => {
     const idx = modalState.selected.indexOf(m);
     const checked = idx >= 0;
-    const opt = document.createElement('label');
-    opt.className = 'modal-option' + (checked ? ' checked' : '');
+    const row = document.createElement('div');
+    row.className = 'modal-option' + (checked ? ' checked' : '');
+    const main = document.createElement('label');
+    main.className = 'modal-option-main';
     const cb = document.createElement('input');
     cb.type = 'checkbox';
     cb.checked = checked;
@@ -459,19 +745,60 @@ function renderModalList() {
       }
       renderModalList();
     };
-    opt.appendChild(cb);
+    main.appendChild(cb);
     const name = document.createElement('span');
     name.className = 'opt-name';
     name.textContent = m;
     name.title = m;
-    opt.appendChild(name);
-    if (idx === 0) {
-      const badge = document.createElement('span');
-      badge.className = 'badge-default';
-      badge.textContent = '默认';
-      opt.appendChild(badge);
+    main.appendChild(name);
+    row.appendChild(main);
+
+    if (modalState.workbuddyAdvanced) {
+      const eff = workbuddyModelOptions[m] || recommendWorkbuddyOptions(m);
+      const chips = document.createElement('span');
+      chips.className = 'opt-chips';
+      const addChip = (on, text) => {
+        if (!on) return;
+        const c = document.createElement('span');
+        c.className = 'opt-chip';
+        c.textContent = text;
+        chips.appendChild(c);
+      };
+      addChip(eff.supportsToolCall, '工具');
+      addChip(eff.supportsImages, '图片');
+      addChip(eff.supportsReasoning, '思考');
+      row.appendChild(chips);
     }
-    box.appendChild(opt);
+
+    const def = document.createElement('input');
+    def.type = 'radio';
+    def.name = 'modelDefault';
+    def.className = 'opt-default';
+    def.checked = idx === 0;
+    def.title = '设为默认模型';
+    def.onchange = () => {
+      const rest = modalState.selected.filter((x) => x !== m);
+      modalState.selected = [m, ...rest];
+      renderModalList();
+    };
+    row.appendChild(def);
+
+    if (modalState.workbuddyAdvanced) {
+      const adv = document.createElement('button');
+      adv.type = 'button';
+      adv.className = 'adv-model-btn' + (workbuddyModelOptions[m] ? ' configured' : '');
+      adv.textContent = '高级';
+      adv.title = workbuddyModelOptions[m]
+        ? 'WorkBuddy 模型高级配置（已配置）'
+        : 'WorkBuddy 模型高级配置';
+      adv.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openWorkbuddyModelAdvanced(m);
+      };
+      row.appendChild(adv);
+    }
+    box.appendChild(row);
   });
   box.scrollTop = scrollTop;
   const count = document.getElementById('modalCount');
@@ -566,12 +893,14 @@ function renderClients() {
     metaText.textContent = mainText;
     meta.appendChild(metaText);
     meta.title = [mainText, reasons].filter(Boolean).join('\n');
-    if (!item.installed && c.exe_names && c.exe_names.length) {
+    if (c.exe_names && c.exe_names.length) {
       const locate = document.createElement('button');
       locate.type = 'button';
       locate.className = 'meta-link';
-      locate.textContent = '定位程序';
-      locate.title = '手动选择该客户端的可执行文件（安装在其他目录时使用）';
+      locate.textContent = item.installed ? '切换程序' : '定位程序';
+      locate.title = item.installed
+        ? '重新选择该客户端的可执行文件（多版本并存或安装在其他目录时使用）'
+        : '手动选择该客户端的可执行文件（安装在其他目录时使用）';
       locate.onclick = async (e) => {
         e.stopPropagation();
         let picked;
@@ -581,7 +910,7 @@ function renderClients() {
           alert('定位失败：' + (err && err.message ? err.message : String(err)));
           return;
         }
-        if (picked) await scan();
+        if (picked) await scan({ preserveSelection: true });
       };
       meta.appendChild(locate);
     }
@@ -615,7 +944,7 @@ function renderClients() {
       const field = document.createElement('div');
       field.className = 'field';
       const label = document.createElement('label');
-      label.textContent = 'API Key';
+      label.textContent = '密钥（API Key）';
       field.appendChild(label);
       const row = document.createElement('div');
       row.className = 'key-row';
@@ -653,7 +982,7 @@ function renderClients() {
           state.selected = picked;
           renderClients();
           updatePreview();
-        }));
+        }, { workbuddyAdvanced: c.id === 'workbuddy' }));
         card.appendChild(modelBox);
       }
     }
@@ -670,23 +999,71 @@ function statusText(item) {
   return '可自动配置';
 }
 
+function setModelStatus(text, kind = '') {
+  const el = document.getElementById('modelStatus');
+  el.textContent = text || '';
+  el.className = 'model-status' + (kind ? ' ' + kind : '') + (text ? '' : ' hidden');
+}
+
+function resetSharedModels() {
+  sharedKey = '';
+  sharedModels = [];
+  sharedSelected = [];
+  renderSharedModelPicker();
+}
+
+function invalidateSharedModels() {
+  if (!sharedKey && !sharedModels.length && !sharedSelected.length) return;
+  resetSharedModels();
+  setModelStatus('地址或 Key 已变更，请重新点击「验证并获取模型」。', 'hint');
+  updatePreview();
+}
+
 async function loadSharedModels() {
   if (!(await ensureEndpoint())) return;
+  const btn = document.getElementById('loadModels');
   const input = document.getElementById('sharedKeyInput');
-  sharedKey = input.value.trim();
-  if (!sharedKey) return alert('请先输入 API Key');
+  const key = input.value.trim();
+  if (!key) return alert('请先输入 API Key');
+  btn.disabled = true;
+  btn.textContent = '验证中…';
   let res;
   try {
-    res = await App.ListModels(sharedKey);
+    res = await App.ListModels(key);
   } catch (err) {
-    return alert('验证失败：' + (err && err.message ? err.message : String(err)));
+    resetSharedModels();
+    setModelStatus('验证失败：' + errorText(err), 'error');
+    updatePreview();
+    return;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '验证并获取模型';
   }
-  sharedModels = res.models || [];
-  if (!sharedModels.length) return alert('该 Key 没有可用模型');
+  const models = res.models || [];
+  if (!models.length) {
+    resetSharedModels();
+    setModelStatus('该 Key 没有可用模型。', 'error');
+    updatePreview();
+    return;
+  }
+  sharedKey = key;
+  sharedModels = models;
   sharedSelected = sharedSelected.filter((m) => sharedModels.includes(m));
   if (!sharedSelected.length) sharedSelected = [sharedModels[0]];
   renderSharedModelPicker();
+  setModelStatus(`验证成功，获取到 ${sharedModels.length} 个模型。`, 'ok');
   updatePreview();
+  openModelPicker({
+    title: '选择模型',
+    models: sharedModels,
+    selected: sharedSelected,
+    workbuddyAdvanced: selected.has('workbuddy'),
+    onDone: (picked) => {
+      sharedSelected = picked;
+      renderSharedModelPicker();
+      updatePreview();
+    },
+  });
 }
 
 function renderSharedModelPicker() {
@@ -697,7 +1074,7 @@ function renderSharedModelPicker() {
     sharedSelected = picked;
     renderSharedModelPicker();
     updatePreview();
-  }));
+  }, { workbuddyAdvanced: () => selected.has('workbuddy') }));
 }
 
 function updatePreview() {
@@ -739,47 +1116,87 @@ function updatePreview() {
 }
 
 async function configure() {
+  if (configuring) return;
   if (!selected.size) return alert('请选择要配置的客户端');
-  if (!(await ensureEndpoint())) return;
-  const requests = [];
-  if (keyMode === 'shared') {
-    if (!sharedKey) return alert('请输入 API Key');
-    if (!sharedSelected.length) return alert('请先获取模型并选择模型');
-    [...selected].forEach((id) =>
-      requests.push({
-        client_id: id,
-        model_id: sharedSelected[0],
-        model_ids: sharedSelected,
-        api_key: sharedKey,
-      })
-    );
-  } else {
-    for (const id of selected) {
-      const state = clientState[id] || {};
-      if (!state.key) return alert(`请为 ${clientName(id)} 输入 Key`);
-      if (!state.selected || !state.selected.length) return alert(`请为 ${clientName(id)} 选择模型`);
-      requests.push({
-        client_id: id,
-        model_id: state.selected[0],
-        model_ids: state.selected,
-        api_key: state.key,
-      });
+  const btn = document.getElementById('configure');
+  const testBtn = document.getElementById('testModel');
+  configuring = true;
+  btn.disabled = true;
+  btn.textContent = '正在配置…';
+  if (testBtn) testBtn.disabled = true;
+  let results = [];
+  let attempted = false;
+  try {
+    if (!(await ensureEndpoint())) return;
+    const requests = [];
+    if (keyMode === 'shared') {
+      if (!sharedKey || !sharedSelected.length) return alert('请先点击「验证并获取模型」并选择模型');
+      [...selected].forEach((id) =>
+        requests.push({
+          client_id: id,
+          model_id: sharedSelected[0],
+          model_ids: sharedSelected,
+          api_key: sharedKey,
+          ...workbuddyExtraOptions(id, sharedSelected),
+        })
+      );
+    } else {
+      for (const id of selected) {
+        const state = clientState[id] || {};
+        if (!state.key) return alert(`请为 ${clientName(id)} 输入 Key`);
+        if (!state.selected || !state.selected.length) return alert(`请为 ${clientName(id)} 选择模型`);
+        requests.push({
+          client_id: id,
+          model_id: state.selected[0],
+          model_ids: state.selected,
+          api_key: state.key,
+          ...workbuddyExtraOptions(id, state.selected),
+        });
+      }
     }
+    attempted = true;
+    try {
+      const res = await App.Configure(requests);
+      results = res.results || [];
+    } catch (err) {
+      results = [{ display_name: '配置', status: 'failed', reason: errorText(err) }];
+    }
+  } finally {
+    if (attempted) {
+      try {
+        await scan({ preserveSelection: true });
+      } catch (err) {
+        // Keep the configure results even if the follow-up scan fails.
+      }
+      renderResults(results);
+    }
+    configuring = false;
+    btn.disabled = false;
+    btn.textContent = '开始配置';
+    if (testBtn) testBtn.disabled = false;
   }
-  const res = await App.Configure(requests);
-  renderResults(res.results || []);
 }
 
 async function testSharedModel() {
+  if (testingModel) return;
+  if (keyMode !== 'shared') return alert('独立 Key 模式下请在对应客户端卡片点击「验证 Key」完成校验');
   if (!sharedKey || !sharedSelected.length) return alert('请先验证 Key 并选择模型');
-  if (!(await ensureEndpoint())) return;
+  const btn = document.getElementById('testModel');
+  testingModel = true;
+  btn.disabled = true;
   const failed = [];
-  for (const m of sharedSelected) {
-    try {
-      await App.TestModel(sharedKey, m);
-    } catch (err) {
-      failed.push(`${m}：${err && err.message ? err.message : String(err)}`);
+  try {
+    if (!(await ensureEndpoint())) return;
+    for (const m of sharedSelected) {
+      try {
+        await App.TestModel(sharedKey, m);
+      } catch (err) {
+        failed.push(`${m}：${err && err.message ? err.message : String(err)}`);
+      }
     }
+  } finally {
+    testingModel = false;
+    btn.disabled = false;
   }
   if (failed.length) return alert('部分模型测试失败：\n' + failed.join('\n'));
   alert(`测试通过（${sharedSelected.length} 个模型）`);

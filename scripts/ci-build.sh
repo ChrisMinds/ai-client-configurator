@@ -29,7 +29,11 @@ else
 fi
 
 export GOPROXY="${GOPROXY:-https://goproxy.cn,direct}"
-export GOSUMDB="${GOSUMDB:-off}"
+if [ -n "${GITHUB_ACTIONS:-}" ]; then
+  export GOSUMDB="${GOSUMDB:-sum.golang.org}"
+else
+  export GOSUMDB="${GOSUMDB:-off}"
+fi
 export GOCACHE="${PWD}/.gocache"
 export GOPATH="${PWD}/.gopath"
 export GOFLAGS=""

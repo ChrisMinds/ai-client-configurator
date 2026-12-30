@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"go.yaml.in/yaml/v3"
 
@@ -55,9 +56,11 @@ func Inspect(path string, endpoint adapter.Endpoint) adapter.InspectResult {
 }
 
 type ApplyResult struct {
-	Path   string
-	Backup string
-	Action string // created, appended, updated
+	Path    string
+	Backup  string
+	Action  string // created, appended, updated
+	Updated int
+	Added   int
 }
 
 // Apply adds or updates one model entry in ~/.continue/config.yaml using
@@ -84,6 +87,7 @@ func ApplyMany(dir string, specs []adapter.Spec, maxBackups int) (ApplyResult, e
 		return ApplyResult{}, err
 	}
 	action := "created"
+	updatedCount, addedCount := 0, len(specs)
 	var doc yaml.Node
 	if os.IsNotExist(err) || len(bytes.TrimSpace(data)) == 0 {
 		doc = *newSkeleton(specs)
@@ -95,7 +99,7 @@ func ApplyMany(dir string, specs []adapter.Spec, maxBackups int) (ApplyResult, e
 			return ApplyResult{}, errors.New("config.yaml 顶层不是映射，未修改")
 		}
 		root := doc.Content[0]
-		action, err = upsertModelEntries(root, specs)
+		action, updatedCount, addedCount, err = upsertModelEntries(root, specs)
 		if err != nil {
 			return ApplyResult{}, err
 		}
@@ -115,7 +119,7 @@ func ApplyMany(dir string, specs []adapter.Spec, maxBackups int) (ApplyResult, e
 	if err := filetx.AtomicWrite(path, out, 0600); err != nil {
 		return ApplyResult{}, err
 	}
-	return ApplyResult{Path: path, Backup: backup, Action: action}, nil
+	return ApplyResult{Path: path, Backup: backup, Action: action, Updated: updatedCount, Added: addedCount}, nil
 }
 
 func newSkeleton(specs []adapter.Spec) *yaml.Node {
@@ -132,7 +136,28 @@ func newSkeleton(specs []adapter.Spec) *yaml.Node {
 	return &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{root}}
 }
 
-func upsertModelEntries(root *yaml.Node, specs []adapter.Spec) (string, error) {
+// entryMatchesSpec treats an existing entry as the same model when its model ID
+// matches regardless of address (the user already added this model, possibly
+// on an older gateway URL), or when the same gateway address carries a
+// normalized-equal model/name (e.g. a manual "GPT 6.3 Astra" entry). Entries
+// belonging to other providers are left untouched.
+func entryMatchesSpec(item *yaml.Node, spec adapter.Spec) bool {
+	provider := scalarValue(item, "provider")
+	if provider != "" && !strings.EqualFold(provider, "openai") {
+		return false
+	}
+	model := scalarValue(item, "model")
+	name := scalarValue(item, "name")
+	if strings.EqualFold(strings.TrimSpace(model), strings.TrimSpace(spec.ModelID)) {
+		return true
+	}
+	if !spec.Endpoint.MatchesURL(scalarValue(item, "apiBase")) {
+		return false
+	}
+	return adapter.SameModelIdentity(model, spec.ModelID) || adapter.SameModelIdentity(name, spec.ModelID)
+}
+
+func upsertModelEntries(root *yaml.Node, specs []adapter.Spec) (string, int, int, error) {
 	models := mappingValue(root, "models")
 	if models == nil {
 		models = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
@@ -140,22 +165,32 @@ func upsertModelEntries(root *yaml.Node, specs []adapter.Spec) (string, error) {
 			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "models"}, models)
 	}
 	if models.Kind != yaml.SequenceNode {
-		return "", fmt.Errorf("models 字段不是列表，未修改")
+		return "", 0, 0, fmt.Errorf("models 字段不是列表，未修改")
 	}
-	updated := false
-	added := false
+	updatedCount, addedCount := 0, 0
 	for _, spec := range specs {
-		var target *yaml.Node
-		for _, item := range models.Content {
-			if item.Kind != yaml.MappingNode {
-				continue
-			}
-			if scalarValue(item, "model") == spec.ModelID && spec.Endpoint.MatchesURL(scalarValue(item, "apiBase")) {
-				target = item
-				break
+		matches := make([]int, 0, 1)
+		for i, item := range models.Content {
+			if item.Kind == yaml.MappingNode && entryMatchesSpec(item, spec) {
+				matches = append(matches, i)
 			}
 		}
-		if target != nil {
+		if len(matches) > 0 {
+			target := models.Content[matches[0]]
+			if len(matches) > 1 {
+				drop := make(map[int]bool, len(matches)-1)
+				for _, idx := range matches[1:] {
+					drop[idx] = true
+				}
+				kept := make([]*yaml.Node, 0, len(models.Content))
+				for i, item := range models.Content {
+					if drop[i] {
+						continue
+					}
+					kept = append(kept, item)
+				}
+				models.Content = kept
+			}
 			setScalar(target, "name", entryNamePrefix+spec.ModelID)
 			setScalar(target, "model", spec.ModelID)
 			setScalar(target, "apiBase", spec.Endpoint.BaseV1)
@@ -163,19 +198,19 @@ func upsertModelEntries(root *yaml.Node, specs []adapter.Spec) (string, error) {
 			if spec.MaxTokens > 0 {
 				setMaxTokens(target, spec.MaxTokens)
 			}
-			updated = true
+			updatedCount++
 			continue
 		}
 		models.Content = append(models.Content, entryNode(spec))
-		added = true
+		addedCount++
 	}
-	if added {
-		return "appended", nil
+	if addedCount > 0 {
+		return "appended", updatedCount, addedCount, nil
 	}
-	if updated {
-		return "updated", nil
+	if updatedCount > 0 {
+		return "updated", updatedCount, addedCount, nil
 	}
-	return "appended", nil
+	return "appended", updatedCount, addedCount, nil
 }
 
 func entryNode(spec adapter.Spec) *yaml.Node {

@@ -29,18 +29,27 @@ import (
 
 // Version is the application version shown in the UI, window title and
 // Windows file properties.
-const Version = "0.9.8"
+const Version = "0.9.12"
 
 // App is the object Wails binds to the frontend. Endpoint is the
 // user-supplied OpenAI-compatible gateway; the tool ships without a default.
 type App struct {
 	Ctx      context.Context
 	Endpoint adapter.Endpoint
+
+	pendingUpdateError string
 }
 
 func (a *App) Startup(ctx context.Context) {
 	a.Ctx = ctx
 	clients.SetPathOverrides(settings.Load().ClientPaths)
+	a.pendingUpdateError = updater.TakeApplyFailure()
+}
+
+// PendingUpdateError returns the failure message recorded by the last
+// self-update attempt, or an empty string when the update completed normally.
+func (a *App) PendingUpdateError() string {
+	return a.pendingUpdateError
 }
 
 // Version returns the application version.
@@ -93,11 +102,7 @@ func (a *App) InstallUpdate() (InstallUpdateResult, error) {
 			Message:   "当前程序目录没有写入权限，请打开发行页手动下载",
 		}, nil
 	}
-	cacheDir, err := os.UserCacheDir()
-	if err != nil {
-		cacheDir = os.TempDir()
-	}
-	destDir := filepath.Join(cacheDir, "ai-client-configurator", "updates")
+	destDir := updater.DefaultUpdateDir()
 	newExe, err := client.DownloadAndVerify(a.context(), info, destDir)
 	if err != nil {
 		return InstallUpdateResult{}, err
@@ -106,7 +111,7 @@ func (a *App) InstallUpdate() (InstallUpdateResult, error) {
 	if err := updater.WriteApplyScript(scriptPath); err != nil {
 		return InstallUpdateResult{}, fmt.Errorf("写入更新脚本失败：%v", err)
 	}
-	if err := updater.LaunchApplyScript(scriptPath, os.Getpid(), newExe, target); err != nil {
+	if err := updater.LaunchApplyScript(scriptPath, updater.ApplyResultPath(destDir), os.Getpid(), newExe, target); err != nil {
 		return InstallUpdateResult{}, err
 	}
 	go func() {
@@ -174,10 +179,12 @@ func (a *App) SetEndpoint(baseURL string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	a.Endpoint = endpoint
 	saved := settings.Load()
 	saved.BaseURL = endpoint.BaseV1
-	_ = settings.Save(saved)
+	if err := settings.Save(saved); err != nil {
+		return "", fmt.Errorf("保存设置失败：%w", err)
+	}
+	a.Endpoint = endpoint
 	return endpoint.BaseV1, nil
 }
 
@@ -245,16 +252,14 @@ type ConfigureRequest struct {
 	// first one is the default. ModelID is kept for single-model callers (CLI).
 	ModelIDs []string `json:"model_ids,omitempty"`
 	APIKey   string   `json:"api_key"`
-	// Commit is only used by UI-automation clients: click the final
-	// "validate & add" button instead of leaving the form filled in.
-	Commit bool `json:"commit,omitempty"`
-	// LogDir is an optional evidence directory for UI-automation runs.
-	LogDir string `json:"log_dir,omitempty"`
 	// BaseURL overrides the current endpoint for this call only.
 	BaseURL string `json:"base_url,omitempty"`
 	// MaxOutputTokens optionally caps model output in clients that support it;
 	// zero leaves the client's own output limit untouched.
 	MaxOutputTokens int `json:"max_output_tokens,omitempty"`
+	// WorkBuddyModelOptions maps each selected WorkBuddy model ID to its own
+	// advanced settings; models without an entry keep the legacy defaults.
+	WorkBuddyModelOptions map[string]*workbuddy.Options `json:"workbuddy_model_options,omitempty"`
 }
 
 type ConfigureResult struct {
@@ -367,6 +372,19 @@ func (a *App) RestoreBackup(clientID, backupName string) (RestoreBackupResult, e
 	if err != nil {
 		return RestoreBackupResult{}, err
 	}
+	message := "已恢复备份，请重新打开 " + client.DisplayName + " 后生效"
+	if client.ID == "codex-cli" {
+		restoreErr := codexconf.RestoreEnv(
+			filepath.Dir(path),
+			filetx.BackupSuffix(backupName),
+			filetx.BackupSuffix(currentBackup),
+		)
+		if restoreErr != nil {
+			message += "；环境变量恢复失败：" + restoreErr.Error()
+		} else if strings.TrimSpace(filetx.BackupSuffix(backupName)) != "" {
+			message += "（含环境变量 " + codexconf.EnvVarName + "）"
+		}
+	}
 	if currentBackup != "" {
 		currentBackup = filepath.Base(currentBackup)
 	}
@@ -375,7 +393,7 @@ func (a *App) RestoreBackup(clientID, backupName string) (RestoreBackupResult, e
 		DisplayName:   client.DisplayName,
 		RestoredFrom:  backupName,
 		CurrentBackup: currentBackup,
-		Message:       "已恢复备份，请重新打开 " + client.DisplayName + " 后生效",
+		Message:       message,
 	}, nil
 }
 
@@ -460,14 +478,15 @@ func (a *App) TestModel(apiKey, modelID string) error {
 // key-to-client mappings are only used for this call and never persisted.
 func (a *App) Configure(requests []ConfigureRequest) ConfigureResponse {
 	var results []ConfigureResult
+	cache := allowedModelsCache{}
 	for _, req := range requests {
-		result := a.configureOne(req)
+		result := a.configureOne(req, cache)
 		results = append(results, result)
 	}
 	return ConfigureResponse{Results: results}
 }
 
-func (a *App) configureOne(req ConfigureRequest) ConfigureResult {
+func (a *App) configureOne(req ConfigureRequest, cache allowedModelsCache) ConfigureResult {
 	base := ConfigureResult{ClientID: req.ClientID}
 	client, ok := findClient(req.ClientID)
 	if !ok {
@@ -487,7 +506,7 @@ func (a *App) configureOne(req ConfigureRequest) ConfigureResult {
 		endpoint = parsed
 	}
 	if client.ConfigMode == "ui-automation" {
-		return a.configurePageAutomation(req, client, endpoint)
+		return a.configurePageAutomation(req, client, endpoint, cache)
 	}
 	if client.Support != clients.SupportAutomatic {
 		base.Status = "skipped"
@@ -527,7 +546,7 @@ func (a *App) configureOne(req ConfigureRequest) ConfigureResult {
 		base.Reason = "客户端正在运行，请关闭后重试"
 		return base
 	}
-	allowed, err := a.allowedModelsForKey(key, endpoint)
+	allowed, err := a.allowedModelsForKeyCached(cache, key, endpoint)
 	if err != nil {
 		base.Status = "skipped"
 		base.Reason = err.Error()
@@ -551,15 +570,7 @@ func (a *App) configureOne(req ConfigureRequest) ConfigureResult {
 	}
 	switch client.ID {
 	case "workbuddy":
-		specs := make([]workbuddy.ModelSpec, 0, len(models))
-		for _, modelID := range models {
-			specs = append(specs, workbuddy.ModelSpec{
-				ID:       modelID,
-				Name:     modelID,
-				Endpoint: endpoint.BaseV1,
-				APIKey:   key,
-			})
-		}
+		specs := buildWorkBuddySpecs(models, endpoint.BaseV1, key, req.MaxOutputTokens, req.WorkBuddyModelOptions)
 		applied, err := workbuddy.ApplyMany(workbuddy.ConfigPath(), specs, 3)
 		if err != nil {
 			base.Status = "failed"
@@ -568,7 +579,7 @@ func (a *App) configureOne(req ConfigureRequest) ConfigureResult {
 		}
 		base.Action = applied.Action
 		base.Backup = applied.Backup
-		base.Reason = fmt.Sprintf("已写入 %d 个模型（%s）；重启 WorkBuddy 后生效", len(models), strings.Join(models, "、"))
+		base.Reason = fmt.Sprintf("%s（%s）；重启 WorkBuddy 后生效", modelWriteSummary(applied.Added, applied.Updated), strings.Join(models, "、"))
 	case "codex-cli":
 		applied, err := codexconf.Apply(detection.ConfigDir, spec, 3)
 		if err != nil {
@@ -578,14 +589,18 @@ func (a *App) configureOne(req ConfigureRequest) ConfigureResult {
 		}
 		base.Action = applied.Action
 		base.Backup = applied.Backup
-		envBackup, _, envErr := codexconf.ApplyEnv(detection.ConfigDir, key)
+		envBackup, _, envErr := codexconf.ApplyEnv(detection.ConfigDir, key, applied.Backup)
 		if envErr != nil {
 			base.Status = "failed"
 			base.Reason = "config.toml 已写入，但环境变量写入失败：" + envErr.Error()
 			return base
 		}
 		if envBackup != "" {
-			base.Backup = applied.Backup + "；旧环境变量备份：" + envBackup
+			if base.Backup != "" {
+				base.Backup = applied.Backup + "；旧环境变量备份：" + filepath.Base(envBackup)
+			} else {
+				base.Backup = "旧环境变量备份：" + filepath.Base(envBackup)
+			}
 		}
 		base.Reason = "已写入 config.toml 与用户环境变量 " + codexconf.EnvVarName + "；请重新打开终端生效" + singleModelNote(models)
 	case "claude-code":
@@ -639,7 +654,7 @@ func (a *App) configureOne(req ConfigureRequest) ConfigureResult {
 		}
 		base.Action = applied.Action
 		base.Backup = applied.Backup
-		base.Reason = fmt.Sprintf("已写入 %d 个模型（%s）；在 IDE 中重新加载 Continue 生效", len(models), strings.Join(models, "、"))
+		base.Reason = fmt.Sprintf("%s（%s）；在 IDE 中重新加载 Continue 生效", modelWriteSummary(applied.Added, applied.Updated), strings.Join(models, "、"))
 	default:
 		base.Status = "skipped"
 		base.Reason = "该客户端暂不支持自动写入"
@@ -649,7 +664,41 @@ func (a *App) configureOne(req ConfigureRequest) ConfigureResult {
 	return base
 }
 
-func (a *App) configurePageAutomation(req ConfigureRequest, client clients.Client, endpoint adapter.Endpoint) ConfigureResult {
+// modelWriteSummary describes how many model entries were newly added versus
+// updated in place when writing a list-based client config.
+func modelWriteSummary(added, updated int) string {
+	switch {
+	case added > 0 && updated > 0:
+		return fmt.Sprintf("已更新 %d 个、新增 %d 个模型", updated, added)
+	case updated > 0:
+		return fmt.Sprintf("已更新 %d 个模型", updated)
+	default:
+		return fmt.Sprintf("已写入 %d 个模型", added)
+	}
+}
+
+func buildWorkBuddySpecs(models []string, endpoint, key string, maxTokens int, options map[string]*workbuddy.Options) []workbuddy.ModelSpec {
+	byModel := make(map[string]*workbuddy.Options, len(options))
+	for id, opts := range options {
+		if trimmed := strings.TrimSpace(id); trimmed != "" && opts != nil {
+			byModel[strings.ToLower(trimmed)] = opts
+		}
+	}
+	specs := make([]workbuddy.ModelSpec, 0, len(models))
+	for _, modelID := range models {
+		specs = append(specs, workbuddy.ModelSpec{
+			ID:        modelID,
+			Name:      modelID,
+			Endpoint:  endpoint,
+			APIKey:    key,
+			MaxTokens: maxTokens,
+			Options:   byModel[strings.ToLower(modelID)],
+		})
+	}
+	return specs
+}
+
+func (a *App) configurePageAutomation(req ConfigureRequest, client clients.Client, endpoint adapter.Endpoint, cache allowedModelsCache) ConfigureResult {
 	base := ConfigureResult{
 		ClientID:    client.ID,
 		DisplayName: client.DisplayName,
@@ -689,7 +738,7 @@ func (a *App) configurePageAutomation(req ConfigureRequest, client clients.Clien
 			versionLabel(detection.Version), strings.Join(pageauto.SupportedVersions(client.ID), " / "))
 		return base
 	}
-	allowed, err := a.allowedModelsForKey(key, endpoint)
+	allowed, err := a.allowedModelsForKeyCached(cache, key, endpoint)
 	if err != nil {
 		base.Status = "skipped"
 		base.Reason = err.Error()
@@ -807,6 +856,28 @@ func (a *App) allowedModelsForKey(key string, endpoint adapter.Endpoint) (map[st
 		allowed[strings.ToLower(model)] = true
 	}
 	return allowed, nil
+}
+
+type allowedModelsEntry struct {
+	allowed map[string]bool
+	err     error
+}
+
+// allowedModelsCache keeps the per-batch /models result so configuring several
+// clients with the same key performs one upstream request instead of one each.
+type allowedModelsCache map[string]allowedModelsEntry
+
+func (a *App) allowedModelsForKeyCached(cache allowedModelsCache, key string, endpoint adapter.Endpoint) (map[string]bool, error) {
+	if cache == nil {
+		return a.allowedModelsForKey(key, endpoint)
+	}
+	cacheKey := endpoint.BaseV1 + "\x00" + key
+	if entry, ok := cache[cacheKey]; ok {
+		return entry.allowed, entry.err
+	}
+	allowed, err := a.allowedModelsForKey(key, endpoint)
+	cache[cacheKey] = allowedModelsEntry{allowed: allowed, err: err}
+	return allowed, err
 }
 
 // OpenClient starts the detected executable. It is intentionally only offered

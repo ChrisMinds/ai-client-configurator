@@ -111,7 +111,7 @@ func Registry() []Client {
 			Edition:           "cli",
 			VerifiedVersion:   "2.1.358",
 			ExeNames:          []string{"claude.exe"},
-			RegistryNames:     []string{"Claude Code", "Claude"},
+			RegistryNames:     []string{"Claude Code"},
 			ConfigDirs:        []string{`%USERPROFILE%\.claude`},
 			Support:           SupportAutomatic,
 			ConfigMode:        "file",
@@ -233,27 +233,45 @@ func expandAll(paths []string) []string {
 	return out
 }
 
-func findExecutable(client Client) (string, string, bool) {
+// isForeignExecutable filters same-named binaries that belong to another
+// product. Claude Code's claude.exe must not resolve to the Claude Desktop
+// MSIX package; Windows path matching is case-insensitive so Claude.exe there
+// would otherwise match claude.exe.
+func isForeignExecutable(client Client, path string) bool {
+	return client.ID == "claude-code" && isClaudeDesktopImagePath(path)
+}
+
+func findAllExecutablePaths(client Client) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(path string) {
+		if path == "" || isForeignExecutable(client, path) {
+			return
+		}
+		cleaned := filepath.Clean(path)
+		key := strings.ToLower(cleaned)
+		if seen[key] {
+			return
+		}
+		if st, err := os.Stat(cleaned); err != nil || st.IsDir() {
+			return
+		}
+		seen[key] = true
+		out = append(out, cleaned)
+	}
 	// A path the user located manually always wins, e.g. installs under a
 	// custom directory such as D:\Apps\WorkBuddy.
 	if override := pathOverride(client.ID); override != "" {
-		if st, err := os.Stat(override); err == nil && !st.IsDir() {
-			return override, filepath.Dir(override), true
-		}
+		add(override)
 	}
 	for _, path := range CandidatePaths(client) {
-		if st, err := os.Stat(path); err == nil && !st.IsDir() {
-			return path, filepath.Dir(path), true
-		}
+		add(path)
 	}
 	// A running instance reveals its real install directory even when the
 	// app lives outside standard paths and is missing from the registry.
 	if dir := runningExecutableDir(client); dir != "" {
 		for _, name := range client.ExeNames {
-			path := filepath.Join(dir, name)
-			if st, err := os.Stat(path); err == nil && !st.IsDir() {
-				return path, dir, true
-			}
+			add(filepath.Join(dir, name))
 		}
 	}
 	// CLI tools installed via npm/pip live outside the usual install dirs but
@@ -262,19 +280,18 @@ func findExecutable(client Client) (string, string, bool) {
 	// environment and would otherwise miss newly installed CLIs.
 	// Claude Desktop is an MSIX app; its shared claude.exe name must never be
 	// looked up on PATH (that is the Claude Code CLI).
-	if client.ID == "claude-desktop" {
-		return "", "", false
-	}
-	dirs := pathSearchDirs()
-	for _, name := range client.ExeNames {
-		stem := strings.TrimSuffix(name, filepath.Ext(name))
-		for _, candidate := range []string{stem, name} {
-			if path := findInDirs(candidate, dirs); path != "" {
-				return path, filepath.Dir(path), true
+	if client.ID != "claude-desktop" {
+		dirs := pathSearchDirs()
+		for _, name := range client.ExeNames {
+			stem := strings.TrimSuffix(name, filepath.Ext(name))
+			for _, candidate := range []string{stem, name} {
+				if path := findInDirs(candidate, dirs); path != "" {
+					add(path)
+				}
 			}
 		}
 	}
-	return "", "", false
+	return out
 }
 
 // ConfigDir resolves the client's configuration directory, preferring an
@@ -303,13 +320,17 @@ func findConfigDir(client Client) string {
 func Detect(client Client, endpoint adapter.Endpoint) Detection {
 	out := Detection{Client: client, Status: StatusNotInstalled}
 	out.ConfigDir = ConfigDir(client)
-	exe, _, found := findExecutable(client)
-	if found {
+	paths := findAllExecutablePaths(client)
+	if len(paths) > 0 {
+		exe := paths[0]
 		out.Installed = true
 		out.ExePath = exe
 		out.Version = probeClientVersion(client, exe)
 		out.VersionMatch = adapter.CompareClientVersion(out.Version, client.VerifiedVersion)
 		out.Reasons = append(out.Reasons, fmt.Sprintf("发现可执行文件 %s", exe))
+		if len(paths) > 1 {
+			out.Reasons = append(out.Reasons, fmt.Sprintf("检测到多个可执行文件：%s；当前使用 %s，可用「切换程序」选择其它安装", strings.Join(paths, "；"), exe))
+		}
 		if out.VersionMatch == adapter.VersionDifferent {
 			out.Reasons = append(out.Reasons, fmt.Sprintf("客户端版本 v%s 与已验证基线 v%s 不一致，可能尚未适配", out.Version, client.VerifiedVersion))
 		}
