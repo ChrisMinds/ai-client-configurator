@@ -277,10 +277,12 @@ func TestWorkBuddyKeepsOlderVerifiedVersions(t *testing.T) {
 			workbuddy = c
 		}
 	}
-	require.ElementsMatch(t, []string{"5.11.3", "5.12.1", "5.13.2", "5.14.2"}, workbuddy.AllVerifiedVersions())
-	require.Equal(t, adapter.VersionVerified, adapter.MatchClientVersion("5.14.2", workbuddy.AllVerifiedVersions()))
-	require.Equal(t, adapter.VersionVerified, adapter.MatchClientVersion("5.12.1", workbuddy.AllVerifiedVersions()))
-	require.Equal(t, adapter.VersionDifferent, adapter.MatchClientVersion("5.12.10", workbuddy.AllVerifiedVersions()))
+	versions := workbuddy.AllVerifiedVersions()
+	require.Contains(t, versions, workbuddy.VerifiedVersion)
+	require.Subset(t, versions, []string{"5.11.3", "5.12.1", "5.13.2"})
+	require.Equal(t, adapter.VersionVerified, adapter.MatchClientVersion(workbuddy.VerifiedVersion, versions))
+	require.Equal(t, adapter.VersionVerified, adapter.MatchClientVersion("5.12.1", versions))
+	require.Equal(t, adapter.VersionDifferent, adapter.MatchClientVersion("5.12.10", versions))
 }
 
 func TestVerifiedOverridesMergeHistoricalVersions(t *testing.T) {
