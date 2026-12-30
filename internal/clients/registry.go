@@ -84,9 +84,9 @@ func Registry() []Client {
 			ConfigMode:        "file",
 			AutoAddModel:      true,
 			AutoSelectDefault: false,
-			RequiresClose:     true,
+			RequiresClose:     false,
 			SupportsBackup:    true,
-			Reason:            "本机验证过 models.json 配置契约",
+			Reason:            "本机验证过 models.json 配置契约；会监听配置变化自动重载，运行中可直接写入",
 		},
 		{
 			ID:                "codex-cli",

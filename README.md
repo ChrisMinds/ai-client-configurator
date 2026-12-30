@@ -8,7 +8,7 @@ Windows 桌面工具（Go + Wails v2）：扫描本机已安装的 AI 编码客�
 
 | 客户端 | 级别 | 已验证版本 | 写入方式 |
 | --- | --- | --- | --- |
-| WorkBuddy | A 自动 | 5.13.2 | `~/.workbuddy/models.json` |
+| WorkBuddy | A 自动 | 5.13.2 | `~/.workbuddy/models.json`（运行中可直接写入，自动重载） |
 | Codex CLI | A 自动 | 0.180.0 | `~/.codex/config.toml` + 用户环境变量 `AICC_API_KEY` |
 | Claude Code | A 自动 | 2.1.358 | `~/.claude/settings.json` env 块 |
 | Claude Desktop | A 自动 | 20.3155.2 | `%LOCALAPPDATA%\Claude-3p\configLibrary\`（第三方推理 gateway + inferenceModels） |
@@ -62,6 +62,7 @@ Get-FileHash .\AI-Client-Configurator-V0.9.12.exe -Algorithm SHA256
 ## 行为约定
 
 - API Key 只在本工具进程内存中使用，不写入本工具自身的配置文件或日志；按操作写入目标客户端后由对应客户端保存（客户端配置文件或用户环境变量，如 Codex 的 `AICC_API_KEY`），工具生成的备份文件会包含写入时的配置内容（含 Key），保存在对应客户端目录并最多保留 3 份。
+- WorkBuddy 会监听 `~/.workbuddy/models.json` 的变化并自动重载，运行中可直接写入，无需关闭或重启；列表未刷新时重开 WorkBuddy 即可。Codex CLI、Claude Code、Claude Desktop 仍需先关闭客户端再配置。
 - 模型多选按客户端能力分流：WorkBuddy、Continue、Claude Desktop 一次写入全部所选模型（默认模型由「默认」单选指定）；Codex CLI、Claude Code、Aider 的配置契约只保存一个模型，仅写入默认模型，其余模型需在客户端内切换，结果中会明确提示。
 - 客户端安装在非常规目录时：检测会额外读取注册表卸载项的 `DisplayIcon` / `UninstallString`、`App Paths`，以及正在运行进程的可执行文件路径；仍找不到的可点击卡片上的「定位程序」手动选择 exe（如 WorkBuddy 装在 `D:\Apps\WorkBuddy\WorkBuddy.exe`），路径会记入本机配置，下次启动自动复用。
 - 配置检查只读结构，不提取、不展示已有凭据。

@@ -373,6 +373,9 @@ func (a *App) RestoreBackup(clientID, backupName string) (RestoreBackupResult, e
 		return RestoreBackupResult{}, err
 	}
 	message := "已恢复备份，请重新打开 " + client.DisplayName + " 后生效"
+	if client.ID == "workbuddy" {
+		message = "已恢复备份；WorkBuddy 自动加载，通常即时生效，若列表未刷新请重开 WorkBuddy"
+	}
 	if client.ID == "codex-cli" {
 		restoreErr := codexconf.RestoreEnv(
 			filepath.Dir(path),
@@ -579,7 +582,7 @@ func (a *App) configureOne(req ConfigureRequest, cache allowedModelsCache) Confi
 		}
 		base.Action = applied.Action
 		base.Backup = applied.Backup
-		base.Reason = fmt.Sprintf("%s（%s）；重启 WorkBuddy 后生效", modelWriteSummary(applied.Added, applied.Updated), strings.Join(models, "、"))
+		base.Reason = fmt.Sprintf("%s（%s）；WorkBuddy 自动加载，通常即时生效，若列表未刷新请重开 WorkBuddy", modelWriteSummary(applied.Added, applied.Updated), strings.Join(models, "、"))
 	case "codex-cli":
 		applied, err := codexconf.Apply(detection.ConfigDir, spec, 3)
 		if err != nil {

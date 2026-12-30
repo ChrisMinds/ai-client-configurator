@@ -546,7 +546,7 @@ Content-Type: application/json
 - 默认配置目录：`%USERPROFILE%\.workbuddy`。
 - 自定义模型文件：`%USERPROFILE%\.workbuddy\models.json`。
 - 初始文件内容为 `[]`。
-- WorkBuddy 会监听配置变化并重新加载产品配置。
+- WorkBuddy 会监听配置变化并重新加载产品配置；运行中直接写入 `models.json` 后约 1 秒内自动重载，不会被运行中的客户端回写覆盖（2026-12-30 在 5.13.2 运行态实测），因此无需关闭或重启。
 - 应用保存自定义模型时，会读取数组、更新同 ID 条目或追加新条目，再写回文件。
 
 ### 8.8.2 配置目录优先级
@@ -653,8 +653,8 @@ WorkBuddy 使用以下覆盖顺序：
 
 #### 8.9.6 运行中客户端的处理
 
-- `RequiresClose` 标记控制运行中跳过：WorkBuddy、Codex CLI、Claude Code 为 true；Aider、Continue 为 false。
-- 配置成功后按客户端给出生效提示（WorkBuddy 重启、Codex 重开终端、Claude Code 重启、Continue 在 IDE 内重载）。
+- `RequiresClose` 标记控制运行中跳过：Codex CLI、Claude Code、Claude Desktop、Trae 为 true；WorkBuddy、Aider、Continue 为 false（WorkBuddy 运行中写入后自动重载）。
+- 配置成功后按客户端给出生效提示（WorkBuddy 自动加载、若列表未刷新重开；Codex 重开终端；Claude Code 重启；Continue 在 IDE 内重载）。
 
 ## 9. 公共配置事务、备份和回滚
 
@@ -719,12 +719,10 @@ WorkBuddy 使用以下覆盖顺序：
 为避免客户端同时写回配置造成竞争：
 
 - 写入前检测选中客户端的相关进程。
-- 如果正在运行，默认暂停配置。
-- UI 提供“关闭客户端并继续”，关闭后再次检测。
+- 按客户端适配器的 `RequiresClose` 决定是否暂停配置：会监听并热加载配置的客户端（WorkBuddy、Aider、Continue）允许运行中直接写入；会把内存状态整体回写的客户端（Codex CLI、Claude Code、Claude Desktop、Trae）仍要求先关闭。
 - 如果无法确认进程已退出，不写入。
-- 配置成功后由配置器重新启动对应客户端。
 
-这是第一版可靠性的重要取舍，不应为了减少一次点击而引入配置竞争。不同客户端的进程名、后台进程和重启方式由适配器声明，公共层不按进程名猜测。
+不同客户端的进程名、后台进程和重载方式由适配器声明，公共层不按进程名猜测。
 
 ### 9.5 恢复入口
 
@@ -924,7 +922,7 @@ Key 模式切换不得静默替换已输入内容。从统一 Key 切到独立 K
 | Trae SOLO/TraeWork 旧目录残留 | 不再单独列出，统一按 TRAE 处理 |
 | 客户端版本未知 | 标记 D，不写入 |
 | WorkBuddy 已安装且未运行 | 正常检测 |
-| WorkBuddy 正在运行 | 暂停并提示关闭 |
+| WorkBuddy 正在运行 | 直接写入，自动重载生效 |
 | 全新 `models.json` | 正确追加 |
 | 已有其他供应商 | 其他条目不变 |
 | 同模型再次配置 | 更新 Key，不重复 |
