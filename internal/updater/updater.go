@@ -139,6 +139,31 @@ func (c *Client) isPlaceholderRepo() bool {
 	return repo == "" || strings.Contains(repo, "your-gitee-owner")
 }
 
+var (
+	errGiteeRateLimited     = errors.New("Gitee 拒绝访问或已限流，请稍后重试")
+	errGiteeTooManyRequests = errors.New("Gitee 请求过于频繁，请稍后重试")
+)
+
+// webRelease is the JSON payload served by a Gitee release tag page when
+// Accept: application/json is requested.
+type webRelease struct {
+	Release struct {
+		Tag struct {
+			Name string `json:"name"`
+		} `json:"tag"`
+		Release struct {
+			Title        string `json:"title"`
+			Description  string `json:"description"`
+			IsPrerelease bool   `json:"is_prerelease"`
+			AttachFiles  []struct {
+				Name           string `json:"name"`
+				DownloadURL    string `json:"download_url"`
+				CliDownloadURL string `json:"cli_download_url"`
+			} `json:"attach_files"`
+		} `json:"release"`
+	} `json:"release"`
+}
+
 // Check queries the latest Gitee release and compares it with current.
 func (c *Client) Check(ctx context.Context, current string) (Info, error) {
 	if c.isPlaceholderRepo() {
@@ -152,13 +177,26 @@ func (c *Client) Check(ctx context.Context, current string) (Info, error) {
 	if err != nil {
 		return Info{}, err
 	}
+	info, err := c.checkAPI(ctx, ownerRepo, cur)
+	if err == nil {
+		return info, nil
+	}
+	if errors.Is(err, errGiteeRateLimited) || errors.Is(err, errGiteeTooManyRequests) {
+		if fallback, fbErr := c.checkWeb(ctx, ownerRepo, cur); fbErr == nil {
+			return fallback, nil
+		}
+	}
+	return Info{}, err
+}
+
+func (c *Client) checkAPI(ctx context.Context, ownerRepo []string, cur Version) (Info, error) {
 	endpoint := c.baseURL() + "/api/v5/repos/" + url.PathEscape(ownerRepo[0]) + "/" + url.PathEscape(ownerRepo[1]) + "/releases/latest"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return Info{}, err
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "AI-Client-Configurator/"+strings.TrimPrefix(DisplayVersion(current), "V"))
+	req.Header.Set("User-Agent", "AI-Client-Configurator/"+strings.TrimPrefix(DisplayVersion(cur.Raw), "V"))
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
 		return Info{}, errors.New("无法连接 Gitee，请检查网络")
@@ -169,9 +207,9 @@ func (c *Client) Check(ctx context.Context, current string) (Info, error) {
 	case http.StatusNotFound:
 		return Info{}, errors.New("Gitee 仓库中还没有发布任何版本")
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return Info{}, errors.New("Gitee 拒绝访问或已限流，请稍后重试")
+		return Info{}, errGiteeRateLimited
 	case http.StatusTooManyRequests:
-		return Info{}, errors.New("Gitee 请求过于频繁，请稍后重试")
+		return Info{}, errGiteeTooManyRequests
 	default:
 		return Info{}, fmt.Errorf("检查更新失败，HTTP %d", resp.StatusCode)
 	}
@@ -179,6 +217,96 @@ func (c *Client) Check(ctx context.Context, current string) (Info, error) {
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&rel); err != nil {
 		return Info{}, errors.New("Gitee 返回的发行版数据格式不正确")
 	}
+	return c.infoFromRelease(rel, cur)
+}
+
+// checkWeb resolves the latest release through the Gitee web pages instead of
+// the OpenAPI, which rejects anonymous requests with 403 once rate limited.
+func (c *Client) checkWeb(ctx context.Context, ownerRepo []string, cur Version) (Info, error) {
+	repoPath := url.PathEscape(ownerRepo[0]) + "/" + url.PathEscape(ownerRepo[1])
+	base, err := url.Parse(c.baseURL() + "/")
+	if err != nil {
+		return Info{}, errors.New("更新源地址无效")
+	}
+	userAgent := "AI-Client-Configurator/" + strings.TrimPrefix(DisplayVersion(cur.Raw), "V")
+
+	latestReq, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL()+"/"+repoPath+"/releases/latest", nil)
+	if err != nil {
+		return Info{}, err
+	}
+	latestReq.Header.Set("User-Agent", userAgent)
+	noRedirect := *c.httpClient()
+	noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	latestResp, err := noRedirect.Do(latestReq)
+	if err != nil {
+		return Info{}, errors.New("无法连接 Gitee，请检查网络")
+	}
+	defer latestResp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(latestResp.Body, 4096))
+	if latestResp.StatusCode == http.StatusNotFound {
+		return Info{}, errors.New("Gitee 仓库中还没有发布任何版本")
+	}
+	if latestResp.StatusCode < 300 || latestResp.StatusCode >= 400 {
+		return Info{}, fmt.Errorf("检查更新失败，HTTP %d", latestResp.StatusCode)
+	}
+	location := strings.TrimSpace(latestResp.Header.Get("Location"))
+	if location == "" {
+		return Info{}, errors.New("Gitee 返回的发行版数据格式不正确")
+	}
+	ref, err := url.Parse(location)
+	if err != nil {
+		return Info{}, errors.New("Gitee 返回的发行版数据格式不正确")
+	}
+	tagURL := base.ResolveReference(ref)
+	if !strings.EqualFold(tagURL.Hostname(), base.Hostname()) ||
+		(strings.EqualFold(base.Scheme, "https") && !strings.EqualFold(tagURL.Scheme, "https")) {
+		return Info{}, errors.New("更新包下载地址不在受信任的 Gitee 域名下")
+	}
+
+	tagReq, err := http.NewRequestWithContext(ctx, http.MethodGet, tagURL.String(), nil)
+	if err != nil {
+		return Info{}, err
+	}
+	tagReq.Header.Set("Accept", "application/json")
+	tagReq.Header.Set("User-Agent", userAgent)
+	tagResp, err := c.httpClient().Do(tagReq)
+	if err != nil {
+		return Info{}, errors.New("无法连接 Gitee，请检查网络")
+	}
+	defer tagResp.Body.Close()
+	if tagResp.StatusCode != http.StatusOK {
+		return Info{}, fmt.Errorf("检查更新失败，HTTP %d", tagResp.StatusCode)
+	}
+	var page webRelease
+	if err := json.NewDecoder(io.LimitReader(tagResp.Body, 1<<20)).Decode(&page); err != nil {
+		return Info{}, errors.New("Gitee 返回的发行版数据格式不正确")
+	}
+	tagName := strings.TrimSpace(page.Release.Tag.Name)
+	if tagName == "" {
+		tagName = strings.TrimSpace(page.Release.Release.Title)
+	}
+	if tagName == "" {
+		return Info{}, errors.New("Gitee 发行版缺少版本标签")
+	}
+	rel := release{
+		TagName: tagName,
+		Name:    page.Release.Release.Title,
+		Body:    page.Release.Release.Description,
+		HTMLURL: c.baseURL() + "/" + repoPath + "/releases/tag/" + url.PathEscape(DisplayVersion(tagName)),
+	}
+	for _, f := range page.Release.Release.AttachFiles {
+		downloadURL := strings.TrimSpace(f.CliDownloadURL)
+		if downloadURL == "" && strings.TrimSpace(f.DownloadURL) != "" {
+			if assetRef, err := url.Parse(strings.TrimSpace(f.DownloadURL)); err == nil {
+				downloadURL = base.ResolveReference(assetRef).String()
+			}
+		}
+		rel.Assets = append(rel.Assets, Asset{Name: strings.TrimSpace(f.Name), BrowserDownloadURL: downloadURL})
+	}
+	return c.infoFromRelease(rel, cur)
+}
+
+func (c *Client) infoFromRelease(rel release, cur Version) (Info, error) {
 	if strings.TrimSpace(rel.TagName) == "" {
 		return Info{}, errors.New("Gitee 发行版缺少版本标签")
 	}
@@ -187,7 +315,7 @@ func (c *Client) Check(ctx context.Context, current string) (Info, error) {
 		return Info{}, err
 	}
 	out := Info{
-		Current:    DisplayVersion(current),
+		Current:    DisplayVersion(cur.Raw),
 		Latest:     DisplayVersion(rel.TagName),
 		HasUpdate:  CompareVersions(latest, cur) > 0,
 		Notes:      strings.TrimSpace(rel.Body),

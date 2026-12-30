@@ -29,7 +29,7 @@ import (
 
 // Version is the application version shown in the UI, window title and
 // Windows file properties.
-const Version = "0.9.16"
+const Version = "0.9.17"
 
 // App is the object Wails binds to the frontend. Endpoint is the
 // user-supplied OpenAI-compatible gateway; the tool ships without a default.

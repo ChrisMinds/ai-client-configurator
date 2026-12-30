@@ -62,6 +62,69 @@ func TestCheckFindsNewerRelease(t *testing.T) {
 	require.Contains(t, info.Notes, "自动更新")
 }
 
+func TestCheckFallsBackToWebWhenAPIRateLimited(t *testing.T) {
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v5/repos/owner/repo/releases/latest":
+			w.WriteHeader(http.StatusForbidden)
+			w.Write([]byte("403 Forbidden (Rate Limit Exceeded)"))
+		case "/owner/repo/releases/latest":
+			http.Redirect(w, r, server.URL+"/owner/repo/releases/tag/V0.9", http.StatusFound)
+		case "/owner/repo/releases/tag/V0.9":
+			require.Equal(t, "application/json", r.Header.Get("Accept"))
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{
+				"release":{
+					"tag":{"name":"V0.9"},
+					"release":{
+						"title":"V0.9",
+						"description":"- 网页回退更新说明",
+						"is_prerelease":false,
+						"attach_files":[
+							{"name":"AI-Client-Configurator-latest.exe","cli_download_url":"https://gitee.com/owner/repo/releases/download/V0.9/AI-Client-Configurator-latest.exe"},
+							{"name":"AI-Client-Configurator-V0.9.exe","cli_download_url":"https://gitee.com/owner/repo/releases/download/V0.9/AI-Client-Configurator-V0.9.exe"},
+							{"name":"SHA256SUMS.txt","cli_download_url":"https://gitee.com/owner/repo/releases/download/V0.9/SHA256SUMS.txt"}
+						]
+					}
+				}
+			}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	client := &Client{BaseURL: server.URL, Repo: "owner/repo", HTTP: server.Client()}
+	info, err := client.Check(context.Background(), "0.8")
+	require.NoError(t, err)
+	require.Equal(t, "V0.8", info.Current)
+	require.Equal(t, "V0.9", info.Latest)
+	require.True(t, info.HasUpdate)
+	require.True(t, info.CanAutoUpdate)
+	require.Equal(t, "AI-Client-Configurator-V0.9.exe", info.ExeName)
+	require.Equal(t, "https://gitee.com/owner/repo/releases/download/V0.9/AI-Client-Configurator-V0.9.exe", info.ExeURL)
+	require.Equal(t, "https://gitee.com/owner/repo/releases/download/V0.9/SHA256SUMS.txt", info.ChecksumURL)
+	require.Contains(t, info.Notes, "网页回退")
+	require.Equal(t, server.URL+"/owner/repo/releases/tag/V0.9", info.ReleaseURL)
+}
+
+func TestCheckKeepsRateLimitErrorWhenWebFallbackFails(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v5/repos/owner/repo/releases/latest":
+			w.WriteHeader(http.StatusTooManyRequests)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	client := &Client{BaseURL: server.URL, Repo: "owner/repo", HTTP: server.Client()}
+	_, err := client.Check(context.Background(), "0.8")
+	require.ErrorContains(t, err, "请求过于频繁")
+}
+
 func TestCheckSameVersionHasNoUpdate(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"tag_name":"V0.8","body":"","assets":[]}`))
