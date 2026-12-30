@@ -2,7 +2,7 @@ version: '1.0'
 name: release
 displayName: 发版构建（Tag V*）
 variables:
-  RELEASE_TAG: V0.9.14
+  RELEASE_TAG: V0.9.15
 triggers:
   push:
     tags:

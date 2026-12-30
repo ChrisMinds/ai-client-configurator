@@ -277,7 +277,8 @@ func TestWorkBuddyKeepsOlderVerifiedVersions(t *testing.T) {
 			workbuddy = c
 		}
 	}
-	require.ElementsMatch(t, []string{"5.11.3", "5.12.1", "5.13.2"}, workbuddy.AllVerifiedVersions())
+	require.ElementsMatch(t, []string{"5.11.3", "5.12.1", "5.13.2", "5.14.2"}, workbuddy.AllVerifiedVersions())
+	require.Equal(t, adapter.VersionVerified, adapter.MatchClientVersion("5.14.2", workbuddy.AllVerifiedVersions()))
 	require.Equal(t, adapter.VersionVerified, adapter.MatchClientVersion("5.12.1", workbuddy.AllVerifiedVersions()))
 	require.Equal(t, adapter.VersionDifferent, adapter.MatchClientVersion("5.12.10", workbuddy.AllVerifiedVersions()))
 }
