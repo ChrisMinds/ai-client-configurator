@@ -1,6 +1,6 @@
 # AI 客户端配置器
 
-当前版本：V0.9.12
+当前版本：V0.9.14
 
 Windows 桌面工具（Go + Wails v2）：扫描本机已安装的 AI 编码客户端，把一个 OpenAI 兼容的第三方模型接口一键写入它们的配置。工具不绑定任何模型服务商，上游地址由使用者填写。
 
@@ -8,7 +8,7 @@ Windows 桌面工具（Go + Wails v2）：扫描本机已安装的 AI 编码客�
 
 | 客户端 | 级别 | 已验证版本 | 写入方式 |
 | --- | --- | --- | --- |
-| WorkBuddy | A 自动 | 5.13.2 | `~/.workbuddy/models.json`（运行中可直接写入，自动重载） |
+| WorkBuddy | A 自动 | 5.11.3 / 5.12.1 / 5.13.2 | `~/.workbuddy/models.json`（运行中可直接写入，自动重载） |
 | Codex CLI | A 自动 | 0.180.0 | `~/.codex/config.toml` + 用户环境变量 `AICC_API_KEY` |
 | Claude Code | A 自动 | 2.1.358 | `~/.claude/settings.json` env 块 |
 | Claude Desktop | A 自动 | 20.3155.2 | `%LOCALAPPDATA%\Claude-3p\configLibrary\`（第三方推理 gateway + inferenceModels） |
@@ -17,7 +17,7 @@ Windows 桌面工具（Go + Wails v2）：扫描本机已安装的 AI 编码客�
 | Qoder CLI | B 辅助 | 未记录 | 引导走官方 `/model` 的 Custom 向导（支持自定义 API URL） |
 | Trae IDE | B 辅助（页面自动化） | 3.6.38 / 3.4.46 | 仅对配方登记版本：关闭 Trae 后由工具带调试端口启动，在「设置 → 模型」自动添加/更新自定义模型；未登记版本回退手动引导 |
 
-「已验证版本」是适配器做过真机验收的基线版本，定义在 `internal/clients/registry.go` 的 `VerifiedVersion`。用户安装版本与基线不一致时，界面会显示黄色「版本未验证」徽标（悬停可看当前版本与基线）并在检测原因中说明，但 A 级文件适配器仍按基线契约尝试写入。客户端新版本适配完成后更新 `VerifiedVersion` 与上表即可。
+「已验证版本」是适配器做过真机验收的全部版本，定义在 `internal/clients/registry.go` 的 `VerifiedVersions`（当前最新适配版本另存于 `VerifiedVersion`）。检测到的客户端版本只要匹配列表中任意一个版本就视为已验证，不显示提示；适配新版本时把新版本追加到列表并保留所有已适配老版本。不在列表中的版本仅显示黄色「版本未验证」徽标（悬停可看当前版本与全部已验证版本）并在检测原因中说明，但不阻断 A 级文件适配器写入。适配完成后更新 `VerifiedVersions`、`VerifiedVersion` 与上表即可。
 
 说明：Qoder 桌面端（Qoder IDE）不支持自定义第三方模型，已从支持列表移除；Trae SOLO 已更名 TraeWork 并合并入全新的 TRAE（即 Trae IDE 条目），不再单独列出。Qoder CLI 实测 1.2.7，BYOK 需登录后走 `/model` 的 Custom 向导，保留 B 级文字引导。Trae IDE 实测 3.6.38（国际版）与 3.4.46（CN），对这两个版本开放 B 级页面自动化：工具带 `--remote-debugging-port` 启动 Trae，通过 CDP 在「设置 → 模型」添加或更新自定义模型「AI 客户端配置器 · 模型 ID」并完成连通性测试，完成后自动关闭 Trae；未登记版本自动回退到手动配置引导。定制的模型条目保存在 Trae 账号服务端，不写入本地配置文件。
 
@@ -26,13 +26,16 @@ Claude Desktop 通过官方第三方推理模式接入：写入 `%LOCALAPPDATA%\
 ## 使用方式
 
 1. 填写接口地址（Base URL，`https://host` 或 `https://host/v1` 均可，工具会归一化；该地址会记住，下次启动自动填入）。
-2. 输入密钥（API Key），验证并拉取可用模型；点击「选择模型」勾选要用的模型，用每行的「默认」单选指定默认模型（首次勾选自动成为默认）。WorkBuddy 还可用「按推荐设置能力」一键填好能力，或点单个模型的「高级」微调。
+2. 输入密钥（API Key），验证并拉取可用模型；点击「选择模型」勾选要用的模型，用每行的「默认」单选指定默认模型（首次勾选自动成为默认）。模型列表在工具栏可按「名称升序 / 名称降序 / 按系列分组」排序并记住偏好，排序结果不受上游返回顺序影响。WorkBuddy 还可用「按推荐设置能力」一键填好能力，或点单个模型的「高级」微调。
 3. 勾选客户端，开始配置。
 
 ## 自动更新
 
 - 更新源为 Gitee Releases：公开仓库为 [mintforge/ai-client-configurator](https://gitee.com/mintforge/ai-client-configurator)，更新源路径在 `internal/updater/config.go` 的 `RepoPath`。
 - GitHub 镜像仓库：[ChrisMinds/ai-client-configurator](https://github.com/ChrisMinds/ai-client-configurator)，代码与发行版同步发布；应用内自动更新仍以 Gitee 为准，GitHub 发行版用于手动下载。
+- 最新版固定下载地址（不写版本号，始终指向最新发行版；每次发版会额外上传 `AI-Client-Configurator-latest.exe` 与 `AI-Client-Configurator-latest-win64.zip` 固定名副本）：
+  - Gitee：`https://gitee.com/mintforge/ai-client-configurator/releases/download/latest/AI-Client-Configurator-latest-win64.zip`（exe 把 zip 文件名替换为 `AI-Client-Configurator-latest.exe`）
+  - GitHub：`https://github.com/ChrisMinds/ai-client-configurator/releases/latest/download/AI-Client-Configurator-latest-win64.zip`（exe 同理）
 - 启动时静默检查一次，右上角「检查更新」可手动检查；发现新版本后弹层展示版本号与更新说明。
 - 自动更新流程：下载 `AI-Client-Configurator-V<版本>.exe` → 用发行版附件 `SHA256SUMS.txt` 校验 SHA-256 → 提示重启并自动替换 exe 后重新启动。
 - 如果 exe 所在目录没有写入权限、或发行版缺少 exe / 校验文件，会自动回退为打开 Gitee 发行版页面手动下载。
@@ -46,7 +49,7 @@ Claude Desktop 通过官方第三方推理模式接入：写入 `%LOCALAPPDATA%\
 - 消除提示（推荐）：下载后先对压缩包右键 → 属性 → 勾选「解除锁定」→ 确定，再解压；若已解压，可对 exe 右键 → 属性 → 勾选「解除锁定」，或在 PowerShell 中执行：
 
 ```powershell
-Unblock-File -Path .\AI-Client-Configurator-V0.9.12.exe
+Unblock-File -Path .\AI-Client-Configurator-V0.9.14.exe
 ```
 
 每个新版本的 exe 哈希不同，升级后需要重新解除锁定。
@@ -54,10 +57,10 @@ Unblock-File -Path .\AI-Client-Configurator-V0.9.12.exe
 校验下载文件是否完整、未被篡改，可与发行版附件 `SHA256SUMS.txt` 对照：
 
 ```powershell
-Get-FileHash .\AI-Client-Configurator-V0.9.12.exe -Algorithm SHA256
+Get-FileHash .\AI-Client-Configurator-V0.9.14.exe -Algorithm SHA256
 ```
 
-输出哈希应与 `SHA256SUMS.txt` 中 `<sha256>  <文件名>` 的 `<sha256>` 一致（大小写不敏感），也可用 `certutil -hashfile .\AI-Client-Configurator-V0.9.12.exe SHA256`。
+输出哈希应与 `SHA256SUMS.txt` 中 `<sha256>  <文件名>` 的 `<sha256>` 一致（大小写不敏感），也可用 `certutil -hashfile .\AI-Client-Configurator-V0.9.14.exe SHA256`。
 
 ## 行为约定
 
@@ -96,7 +99,7 @@ Get-FileHash .\AI-Client-Configurator-V0.9.12.exe -Algorithm SHA256
 依赖：Go 1.26+（Windows）、WebView2 运行时。
 
 ```bash
-go build -trimpath -buildvcs=false -tags desktop,production -ldflags "-H windowsgui -s -w" -o bin/AI-Client-Configurator-V0.9.12.exe .
+go build -trimpath -buildvcs=false -tags desktop,production -ldflags "-H windowsgui -s -w" -o bin/AI-Client-Configurator-V0.9.14.exe .
 go test ./...
 ```
 

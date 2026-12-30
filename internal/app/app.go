@@ -29,7 +29,7 @@ import (
 
 // Version is the application version shown in the UI, window title and
 // Windows file properties.
-const Version = "0.9.12"
+const Version = "0.9.14"
 
 // App is the object Wails binds to the frontend. Endpoint is the
 // user-supplied OpenAI-compatible gateway; the tool ships without a default.
@@ -462,7 +462,38 @@ func (a *App) ListModels(apiKey string) (ModelsResult, error) {
 	if len(result.Models) == 0 {
 		return ModelsResult{}, errors.New("该 Key 没有可用模型")
 	}
-	return ModelsResult{Models: result.Models, Masked: upstream.MaskKey(key)}, nil
+	return ModelsResult{Models: upstream.SortModels(result.Models, a.ModelSortMode()), Masked: upstream.MaskKey(key)}, nil
+}
+
+// ModelSortMode returns the saved model list ordering preference.
+func (a *App) ModelSortMode() string {
+	return upstream.NormalizeSortMode(settings.Load().ModelSort)
+}
+
+// SetModelSortMode validates and remembers the model list ordering preference.
+func (a *App) SetModelSortMode(mode string) (string, error) {
+	normalized := upstream.NormalizeSortMode(mode)
+	saved := settings.Load()
+	saved.ModelSort = normalized
+	if err := settings.Save(saved); err != nil {
+		return "", fmt.Errorf("保存排序设置失败：%w", err)
+	}
+	return normalized, nil
+}
+
+// ResortModels sorts an already fetched model list with the saved preference,
+// so changing the ordering does not need to re-query the gateway.
+func (a *App) ResortModels(models []string) []string {
+	return upstream.SortModels(models, a.ModelSortMode())
+}
+
+// WorkBuddyConfiguredModels returns WorkBuddy's already-configured custom
+// models for the current endpoint without exposing credential fields.
+func (a *App) WorkBuddyConfiguredModels() ([]workbuddy.ConfiguredModel, error) {
+	if !a.Endpoint.Valid() {
+		return nil, nil
+	}
+	return workbuddy.ListConfigured(workbuddy.ConfigPath(), a.Endpoint)
 }
 
 // TestModel runs a very small chat call for the selected model.

@@ -109,7 +109,11 @@ else
   echo "    signed ${OUT}"
 fi
 
-(cd bin && sha256sum "${OUT}" > SHA256SUMS.txt)
+# Fixed-name aliases let Gitee/GitHub "latest" URLs download a stable filename.
+LATEST_OUT="AI-Client-Configurator-latest.exe"
+cp "bin/${OUT}" "bin/${LATEST_OUT}"
+
+(cd bin && sha256sum "${OUT}" "${LATEST_OUT}" > SHA256SUMS.txt)
 
 echo "==> Packaging zip"
 rm -rf bin/package
@@ -117,6 +121,7 @@ mkdir -p bin/package
 cp "bin/${OUT}" README.md LICENSE DISCLAIMER.md PRIVACY.md THIRD_PARTY_NOTICES.md bin/package/
 (cd bin/package && zip -q -9 "../AI-Client-Configurator-${TAG}-win64.zip" ./*)
 rm -rf bin/package
+cp "bin/AI-Client-Configurator-${TAG}-win64.zip" "bin/AI-Client-Configurator-latest-win64.zip"
 
 echo "==> Preparing release notes"
 NOTES="release-notes/${TAG}.md"

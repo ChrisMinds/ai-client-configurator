@@ -64,6 +64,8 @@ jobs:
           gh release create "${TAG}" \
             "bin/AI-Client-Configurator-${TAG}.exe" \
             "bin/AI-Client-Configurator-${TAG}-win64.zip" \
+            "bin/AI-Client-Configurator-latest.exe" \
+            "bin/AI-Client-Configurator-latest-win64.zip" \
             "bin/SHA256SUMS.txt" \
             --title "${TAG}" \
             --notes-file "${NOTES}" \

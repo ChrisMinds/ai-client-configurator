@@ -12,7 +12,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"ai-client-configurator/internal/adapter"
 	"ai-client-configurator/internal/clients"
+	"ai-client-configurator/internal/settings"
 	"ai-client-configurator/internal/workbuddy"
 )
 
@@ -333,4 +335,65 @@ func TestModelWriteSummary(t *testing.T) {
 	require.Equal(t, "已写入 2 个模型", modelWriteSummary(2, 0))
 	require.Equal(t, "已更新 1 个模型", modelWriteSummary(0, 1))
 	require.Equal(t, "已更新 1 个、新增 2 个模型", modelWriteSummary(2, 1))
+}
+
+func TestWorkBuddyConfiguredModelsReturnsNonSecretEntries(t *testing.T) {
+	home, _ := isolateAppConfig(t)
+	dir := filepath.Join(home, ".workbuddy")
+	require.NoError(t, os.MkdirAll(dir, 0700))
+	existing := `[{"id":"gpt-6.3-astra","name":"gpt-6.3-astra","vendor":"Custom","url":"https://gateway.example.com/v1","apiKey":"sk-secret","supportsToolCall":true,"supportsReasoning":true,"reasoning":{"supportedEfforts":["low","high"]}}]`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "models.json"), []byte(existing), 0600))
+
+	endpoint, err := adapter.ParseEndpoint("https://gateway.example.com/v1")
+	require.NoError(t, err)
+	a := &App{Endpoint: endpoint}
+	models, err := a.WorkBuddyConfiguredModels()
+	require.NoError(t, err)
+	require.Len(t, models, 1)
+	require.Equal(t, "gpt-6.3-astra", models[0].ID)
+	require.NotNil(t, models[0].Options)
+	require.True(t, models[0].Options.SupportsReasoning)
+	require.Equal(t, []string{"low", "high"}, models[0].Options.SupportedEfforts)
+}
+
+func TestListModelsSortsBySavedPreference(t *testing.T) {
+	_, _ = isolateAppConfig(t)
+	server := mockModelsServer(t, "gpt-10", "claude-sonnet-4-6", "gpt-4", "claude-opus-4-6", "gpt-5")
+	endpoint, err := adapter.ParseEndpoint(server.URL + "/v1")
+	require.NoError(t, err)
+	a := &App{Endpoint: endpoint}
+
+	result, err := a.ListModels("sk-test")
+	require.NoError(t, err)
+	require.Equal(t, []string{"claude-opus-4-6", "claude-sonnet-4-6", "gpt-4", "gpt-5", "gpt-10"}, result.Models)
+
+	_, err = a.SetModelSortMode("name_desc")
+	require.NoError(t, err)
+	result, err = a.ListModels("sk-test")
+	require.NoError(t, err)
+	require.Equal(t, []string{"gpt-10", "gpt-5", "gpt-4", "claude-sonnet-4-6", "claude-opus-4-6"}, result.Models)
+
+	_, err = a.SetModelSortMode("family")
+	require.NoError(t, err)
+	result, err = a.ListModels("sk-test")
+	require.NoError(t, err)
+	require.Equal(t, []string{"claude-opus-4-6", "claude-sonnet-4-6", "gpt-4", "gpt-5", "gpt-10"}, result.Models)
+}
+
+func TestModelSortModePersistsAndValidates(t *testing.T) {
+	_, _ = isolateAppConfig(t)
+	a := &App{}
+	require.Equal(t, "name_asc", a.ModelSortMode())
+
+	mode, err := a.SetModelSortMode("bogus")
+	require.NoError(t, err)
+	require.Equal(t, "name_asc", mode)
+	require.Equal(t, "name_asc", settings.Load().ModelSort)
+
+	mode, err = a.SetModelSortMode("family")
+	require.NoError(t, err)
+	require.Equal(t, "family", mode)
+	require.Equal(t, "family", settings.Load().ModelSort)
+
+	require.Equal(t, []string{"claude-opus-4-6", "claude-sonnet-4-6", "gpt-4o-mini", "gpt-5"}, a.ResortModels([]string{"gpt-5", "claude-sonnet-4-6", "gpt-4o-mini", "claude-opus-4-6"}))
 }

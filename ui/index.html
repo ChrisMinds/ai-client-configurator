@@ -26,24 +26,12 @@
 
     <div class="workspace">
       <div class="col">
-        <section class="step step-grow">
+        <section class="step">
           <div class="step-head">
             <span class="step-no">1</span>
             <div class="step-title">
-              <h2>选择客户端</h2>
-              <p>勾选需要配置的客户端</p>
-            </div>
-            <button id="rescan" class="ghost">重新扫描</button>
-          </div>
-          <div id="clients" class="clients"></div>
-        </section>
-
-        <section class="step">
-          <div class="step-head">
-            <span class="step-no">2</span>
-            <div class="step-title">
               <h2>接入地址与 Key</h2>
-              <p>填写服务商提供的地址与密钥</p>
+              <p>填写服务商提供的地址与密钥，验证并选择模型</p>
             </div>
           </div>
           <div class="step-body">
@@ -55,6 +43,7 @@
               <label><input type="radio" name="keyMode" value="shared" checked /> 多个客户端使用同一个 Key</label>
               <label><input type="radio" name="keyMode" value="independent" /> 每个客户端分别输入 Key</label>
             </div>
+            <p id="independentHint" class="key-mode-hint hidden">选完客户端后，在「选择客户端」的卡片内分别填写 Key 并验证。</p>
             <div id="sharedKey" class="field key-row">
               <div class="key-input">
                 <label>密钥（API Key）</label>
@@ -62,9 +51,23 @@
               </div>
               <button id="loadModels">验证并获取模型</button>
             </div>
-            <div id="modelStatus" class="model-status hidden"></div>
-            <div id="modelList" class="model-list"></div>
+            <div id="sharedModelArea">
+              <div id="modelStatus" class="model-status hidden"></div>
+              <div id="modelList" class="model-list"></div>
+            </div>
           </div>
+        </section>
+
+        <section class="step step-grow">
+          <div class="step-head">
+            <span class="step-no">2</span>
+            <div class="step-title">
+              <h2>选择客户端</h2>
+              <p>勾选需要配置的客户端</p>
+            </div>
+            <button id="rescan" class="ghost">重新扫描</button>
+          </div>
+          <div id="clients" class="clients"></div>
         </section>
       </div>
 
@@ -78,7 +81,7 @@
             </div>
           </div>
           <div class="step-body">
-            <p id="preview" class="preview">请先在左侧选择要配置的客户端。</p>
+            <p id="preview" class="preview">请先在「选择客户端」中勾选要配置的客户端。</p>
             <div class="actions">
               <button id="configure" class="primary">开始配置</button>
               <button id="testModel">写入前测试模型</button>
@@ -267,6 +270,13 @@
       <div class="modal-toolbar">
         <button id="modalSelectAll" type="button" class="ghost">全选</button>
         <button id="modalRecommend" type="button" class="ghost hidden">按推荐设置能力</button>
+        <label class="modal-sort">排序
+          <select id="modalSort" title="模型列表排序方式">
+            <option value="name_asc">名称升序</option>
+            <option value="name_desc">名称降序</option>
+            <option value="family">按系列分组</option>
+          </select>
+        </label>
         <span class="modal-toolbar-hint">「默认」决定单模型客户端写入哪个模型</span>
       </div>
       <div id="modalList" class="modal-list"></div>

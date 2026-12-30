@@ -358,3 +358,81 @@ func TestApplyDeduplicatesExistingEntriesForSameModel(t *testing.T) {
 	require.Equal(t, "sk-new", entries[0]["apiKey"])
 	require.Equal(t, "other", entries[1]["id"])
 }
+
+func TestListConfiguredFiltersEndpointAndParsesOptions(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "models.json")
+	existing := `[
+		{"id":"gpt-6.3-astra","name":"gpt-6.3-astra","vendor":"Custom","url":"https://gateway.example.com/v1","apiKey":"sk-secret","supportsToolCall":true,"supportsImages":false,"supportsReasoning":true,"useCustomProtocol":false,"maxInputTokens":128000,"maxOutputTokens":8192,"reasoning":{"supportedEfforts":["low","medium","high","xhigh","max"]}},
+		{"id":"manual-1","name":"GPT 6.2 Astra","vendor":"Custom","url":"https://gateway.example.com/v1/","apiKey":"sk-secret","supportsToolCall":true,"supportsReasoning":true,"reasoning":{"defaultEffort":"high","supportedEfforts":["high","low"],"canDisableThinking":false},"api":"openai-responses"},
+		{"id":"other-endpoint","name":"Other","vendor":"Custom","url":"https://other.example.com/v1","apiKey":"sk-secret"},
+		{"id":"builtin","name":"Builtin","vendor":"OpenAI","url":"https://gateway.example.com/v1","apiKey":"sk-secret"},
+		{"id":"dup","name":"gpt-6.3-astra","vendor":"Custom","url":"https://gateway.example.com/v1","apiKey":"sk-secret"}
+	]`
+	require.NoError(t, os.WriteFile(path, []byte(existing), 0600))
+
+	models, err := ListConfigured(path, testEndpoint(t))
+	require.NoError(t, err)
+	require.Len(t, models, 2)
+	require.Equal(t, "gpt-6.3-astra", models[0].ID)
+	require.NotNil(t, models[0].Options)
+	require.True(t, models[0].Options.SupportsToolCall)
+	require.False(t, models[0].Options.SupportsImages)
+	require.True(t, models[0].Options.SupportsReasoning)
+	require.Equal(t, []string{"low", "medium", "high", "xhigh", "max"}, models[0].Options.SupportedEfforts)
+	require.Equal(t, "", models[0].Options.DefaultEffort)
+	require.Equal(t, 128000, *models[0].Options.MaxInputTokens)
+	require.Equal(t, 8192, *models[0].Options.MaxOutputTokens)
+
+	require.Equal(t, "manual-1", models[1].ID)
+	require.Equal(t, "GPT 6.2 Astra", models[1].Name)
+	require.NotNil(t, models[1].Options)
+	require.True(t, models[1].Options.UseResponsesAPI)
+	require.Equal(t, "high", models[1].Options.DefaultEffort)
+	require.Equal(t, []string{"low", "high"}, models[1].Options.SupportedEfforts)
+	require.False(t, models[1].Options.CanDisableThinking)
+	require.Nil(t, models[1].Options.MaxInputTokens)
+}
+
+func TestListConfiguredMissingFileReturnsEmpty(t *testing.T) {
+	models, err := ListConfigured(filepath.Join(t.TempDir(), "models.json"), testEndpoint(t))
+	require.NoError(t, err)
+	require.Empty(t, models)
+}
+
+func TestListConfiguredOptionsRoundTripKeepsEntryFields(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "models.json")
+	existing := `[{"id":"gpt-6.3-astra","name":"gpt-6.3-astra","vendor":"Custom","url":"https://gateway.example.com/v1","apiKey":"sk-old","supportsToolCall":true,"supportsImages":false,"supportsReasoning":true,"useCustomProtocol":false,"maxInputTokens":128000,"maxOutputTokens":8192,"reasoning":{"supportedEfforts":["low","medium","high","xhigh","max"]},"custom":"keep"}]`
+	require.NoError(t, os.WriteFile(path, []byte(existing), 0600))
+
+	configured, err := ListConfigured(path, testEndpoint(t))
+	require.NoError(t, err)
+	require.Len(t, configured, 1)
+	entryBefore, err := loadRawEntries(path)
+	require.NoError(t, err)
+
+	result, err := Apply(path, ModelSpec{
+		ID:       configured[0].ID,
+		Name:     configured[0].Name,
+		Endpoint: testEndpointURL,
+		APIKey:   "sk-new",
+		Options:  configured[0].Options,
+	}, 3)
+	require.NoError(t, err)
+	require.Equal(t, "updated", result.Action)
+
+	entries, err := loadRawEntries(path)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	require.Equal(t, "sk-new", entries[0]["apiKey"])
+	before := entryBefore[0]
+	after := entries[0]
+	for _, key := range []string{
+		"id", "name", "vendor", "url", "supportsToolCall", "supportsImages",
+		"supportsReasoning", "useCustomProtocol", "maxInputTokens", "maxOutputTokens",
+		"reasoning", "custom",
+	} {
+		require.Equal(t, before[key], after[key], key)
+	}
+}

@@ -42,6 +42,7 @@ type Client struct {
 	DisplayName       string       `json:"display_name"`
 	Edition           string       `json:"edition"`
 	VerifiedVersion   string       `json:"verified_version,omitempty"`
+	VerifiedVersions  []string     `json:"verified_versions,omitempty"`
 	ExeNames          []string     `json:"exe_names"`
 	RegistryNames     []string     `json:"registry_names"`
 	ConfigDirs        []string     `json:"config_dirs"`
@@ -55,6 +56,30 @@ type Client struct {
 	Guide             []string     `json:"guide,omitempty"`
 	GuideNote         string       `json:"guide_note,omitempty"`
 	Reason            string       `json:"reason,omitempty"`
+}
+
+// AllVerifiedVersions returns every client release the adapter has been
+// verified against. Old versions stay in the list after newer ones are adapted.
+func (c Client) AllVerifiedVersions() []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(c.VerifiedVersions)+1)
+	add := func(v string) {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			return
+		}
+		key := strings.ToLower(strings.TrimPrefix(strings.TrimPrefix(v, "v"), "V"))
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, v)
+	}
+	for _, v := range c.VerifiedVersions {
+		add(v)
+	}
+	add(c.VerifiedVersion)
+	return out
 }
 
 type Detection struct {
@@ -77,6 +102,7 @@ func Registry() []Client {
 			DisplayName:       "WorkBuddy",
 			Edition:           "desktop",
 			VerifiedVersion:   "5.13.2",
+			VerifiedVersions:  []string{"5.11.3", "5.12.1", "5.13.2"},
 			ExeNames:          []string{"workbuddy.exe"},
 			RegistryNames:     []string{"WorkBuddy"},
 			ConfigDirs:        []string{`%USERPROFILE%\.workbuddy`},
@@ -93,6 +119,7 @@ func Registry() []Client {
 			DisplayName:       "Codex CLI",
 			Edition:           "cli",
 			VerifiedVersion:   "0.180.0",
+			VerifiedVersions:  []string{"0.180.0"},
 			ExeNames:          []string{"codex.exe"},
 			RegistryNames:     []string{"Codex CLI", "OpenAI Codex"},
 			ConfigDirs:        []string{`%USERPROFILE%\.codex`},
@@ -110,6 +137,7 @@ func Registry() []Client {
 			DisplayName:       "Claude Code",
 			Edition:           "cli",
 			VerifiedVersion:   "2.1.358",
+			VerifiedVersions:  []string{"2.1.358"},
 			ExeNames:          []string{"claude.exe"},
 			RegistryNames:     []string{"Claude Code"},
 			ConfigDirs:        []string{`%USERPROFILE%\.claude`},
@@ -127,6 +155,7 @@ func Registry() []Client {
 			DisplayName:       "Claude Desktop",
 			Edition:           "desktop",
 			VerifiedVersion:   "20.3155.2",
+			VerifiedVersions:  []string{"20.3155.2"},
 			ExeNames:          []string{"claude-desktop.exe", "Claude.exe"},
 			RegistryNames:     []string{"Claude Desktop"},
 			ConfigDirs:        []string{`%LOCALAPPDATA%\Claude-3p\configLibrary`},
@@ -144,6 +173,7 @@ func Registry() []Client {
 			DisplayName:       "Aider",
 			Edition:           "cli",
 			VerifiedVersion:   "0.86.2",
+			VerifiedVersions:  []string{"0.86.2"},
 			ExeNames:          []string{"aider.exe"},
 			RegistryNames:     []string{"Aider"},
 			ConfigDirs:        []string{`%USERPROFILE%`},
@@ -161,6 +191,7 @@ func Registry() []Client {
 			DisplayName:       "Continue",
 			Edition:           "ide-extension",
 			VerifiedVersion:   "1.5.47",
+			VerifiedVersions:  []string{"1.5.47"},
 			ExeNames:          []string{"continue.exe", "cn.exe"},
 			RegistryNames:     []string{"Continue"},
 			ConfigDirs:        []string{`%USERPROFILE%\.continue`},
@@ -326,13 +357,13 @@ func Detect(client Client, endpoint adapter.Endpoint) Detection {
 		out.Installed = true
 		out.ExePath = exe
 		out.Version = probeClientVersion(client, exe)
-		out.VersionMatch = adapter.CompareClientVersion(out.Version, client.VerifiedVersion)
+		out.VersionMatch = adapter.MatchClientVersion(out.Version, client.AllVerifiedVersions())
 		out.Reasons = append(out.Reasons, fmt.Sprintf("发现可执行文件 %s", exe))
 		if len(paths) > 1 {
 			out.Reasons = append(out.Reasons, fmt.Sprintf("检测到多个可执行文件：%s；当前使用 %s，可用「切换程序」选择其它安装", strings.Join(paths, "；"), exe))
 		}
 		if out.VersionMatch == adapter.VersionDifferent {
-			out.Reasons = append(out.Reasons, fmt.Sprintf("客户端版本 v%s 与已验证基线 v%s 不一致，可能尚未适配", out.Version, client.VerifiedVersion))
+			out.Reasons = append(out.Reasons, fmt.Sprintf("客户端版本 v%s 不在已验证版本（%s）中，可能尚未适配", out.Version, strings.Join(client.AllVerifiedVersions(), " / ")))
 		}
 	} else if len(client.ExeNames) == 0 || client.Edition == "ide-extension" {
 		// Clients without their own binary (IDE extensions) count as installed

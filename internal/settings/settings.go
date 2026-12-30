@@ -12,6 +12,8 @@ import (
 
 type File struct {
 	BaseURL string `json:"base_url"`
+	// ModelSort stores the user's preferred ordering for fetched model lists.
+	ModelSort string `json:"model_sort,omitempty"`
 	// ClientPaths maps a client ID to a user-located executable path for
 	// installs outside the standard locations detected automatically.
 	ClientPaths map[string]string `json:"client_paths,omitempty"`

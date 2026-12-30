@@ -114,9 +114,9 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .client.writable { cursor: pointer; transition: border-color .12s, background .12s; }
 .client.writable:hover { border-color: #b9ccf2; }
 .client.selected { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent) inset; }
-.client-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.client-head { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
 .client-head input[type="checkbox"] { margin: 0; accent-color: var(--accent); flex: 0 0 auto; }
-.client-name { font-weight: 650; font-size: 13px; flex: 1 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.client-name { font-weight: 650; font-size: 13px; flex: 0 0 auto; white-space: nowrap; }
 .client-meta {
   display: flex; align-items: center; gap: 6px;
   color: var(--muted); font-size: 11.5px; margin-top: 3px; min-width: 0;
@@ -164,6 +164,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .key-mode { display: flex; gap: 14px; flex-wrap: wrap; }
 .key-mode label { display: inline-flex; align-items: center; gap: 5px; color: var(--ink); font-size: 12.5px; cursor: pointer; }
 .key-mode input { margin: 0; accent-color: var(--accent); }
+.key-mode-hint { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .key-row { display: flex; align-items: flex-end; gap: 8px; }
 .key-row .key-input { flex: 1 1 auto; min-width: 0; }
 .key-row button { flex: 0 0 auto; height: 34px; }
@@ -240,6 +241,12 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .opt-default { margin: 0; accent-color: var(--accent); flex: 0 0 auto; }
 .modal-toolbar { display: flex; align-items: center; gap: 8px; }
 .modal-toolbar button { padding: 4px 10px; font-size: 12px; }
+.modal-sort { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; color: var(--muted); font-size: 11.5px; }
+.modal-sort select {
+  padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px;
+  font-size: 12px; font-family: inherit; background: #fff; color: var(--ink);
+}
+.modal-sort select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(47, 111, 237, .12); }
 .modal-toolbar-hint { flex: 1 1 auto; min-width: 0; color: var(--muted); font-size: 11.5px; text-align: right; white-space: normal; }
 .modal-option:hover { border-color: #b9ccf2; }
 .modal-option.checked { border-color: var(--accent); background: var(--accent-soft); }

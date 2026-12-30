@@ -68,6 +68,16 @@ func TestCompareClientVersion(t *testing.T) {
 	}
 }
 
+func TestMatchClientVersionMatchesAnyVerifiedRelease(t *testing.T) {
+	verified := []string{"5.11.3", "5.12.1", "5.13.2"}
+	require.Equal(t, VersionVerified, MatchClientVersion("5.12.1", verified))
+	require.Equal(t, VersionVerified, MatchClientVersion("v5.12.1.0", verified))
+	require.Equal(t, VersionVerified, MatchClientVersion("5.13.2", verified))
+	require.Equal(t, VersionDifferent, MatchClientVersion("5.12.10", verified))
+	require.Equal(t, VersionUnknown, MatchClientVersion("", verified))
+	require.Equal(t, VersionUnknown, MatchClientVersion("5.13.2", nil))
+}
+
 func TestNormalizeAndCompareModelIdentity(t *testing.T) {
 	require.Equal(t, "gpt6.3astra", NormalizeModelKey(" GPT 6.3 Astra "))
 	require.True(t, SameModelIdentity("GPT 6.3 Astra", "gpt-6.3-astra"))

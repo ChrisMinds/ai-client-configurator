@@ -103,18 +103,44 @@ func CompareClientVersion(detected, verified string) VersionMatch {
 	if detected == "" || verified == "" {
 		return VersionUnknown
 	}
-	if d, ok := normalizeVersionCore(detected); ok {
-		if v, ok := normalizeVersionCore(verified); ok {
-			if d == v {
-				return VersionVerified
-			}
-			return VersionDifferent
-		}
-	}
-	if strings.EqualFold(detected, verified) {
+	if versionsEqual(detected, verified) {
 		return VersionVerified
 	}
 	return VersionDifferent
+}
+
+// MatchClientVersion reports whether detected matches any version that has been
+// verified for the client. Clients keep every adapted release in the list so
+// older installations stay verified after a newer version is adapted.
+func MatchClientVersion(detected string, verified []string) VersionMatch {
+	detected = strings.TrimSpace(detected)
+	if detected == "" {
+		return VersionUnknown
+	}
+	hasVerified := false
+	for _, item := range verified {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		hasVerified = true
+		if versionsEqual(detected, item) {
+			return VersionVerified
+		}
+	}
+	if !hasVerified {
+		return VersionUnknown
+	}
+	return VersionDifferent
+}
+
+func versionsEqual(a, b string) bool {
+	if d, ok := normalizeVersionCore(a); ok {
+		if v, ok := normalizeVersionCore(b); ok {
+			return d == v
+		}
+	}
+	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
 }
 
 func normalizeVersionCore(raw string) (string, bool) {

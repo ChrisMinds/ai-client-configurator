@@ -163,6 +163,30 @@ func TestDetectContinueViaCLIOrConfigDir(t *testing.T) {
 	require.Equal(t, "cn.cmd", filepath.Base(d.ExePath))
 }
 
+func TestDetectOlderVerifiedVersionMatches(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "dir with spaces")
+	require.NoError(t, os.MkdirAll(dir, 0700))
+	shim := filepath.Join(dir, "codex.cmd")
+	require.NoError(t, os.WriteFile(shim, []byte("@echo off\r\necho codex-cli 0.180.0\r\n"), 0600))
+	client := Client{
+		ID:               "codex-cli",
+		DisplayName:      "Codex CLI",
+		VerifiedVersion:  "0.181.0",
+		VerifiedVersions: []string{"0.180.0", "0.181.0"},
+		ExeNames:         []string{"codex.exe"},
+		RegistryNames:    []string{"NoSuchCodexRegistryXYZ"},
+		ConfigDirs:       []string{`%USERPROFILE%\.codex`},
+		Support:          SupportAutomatic,
+	}
+	SetPathOverrides(map[string]string{"codex-cli": shim})
+	t.Cleanup(func() { SetPathOverrides(nil) })
+
+	d := Detect(client, testEndpoint(t))
+	require.True(t, d.Installed)
+	require.Equal(t, "0.180.0", d.Version)
+	require.Equal(t, adapter.VersionVerified, d.VersionMatch)
+}
+
 func TestDetectCodexVersionFromBatchShim(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "dir with spaces")
 	require.NoError(t, os.MkdirAll(dir, 0700))
@@ -239,8 +263,34 @@ func TestAdaptedClientsHaveVerifiedVersion(t *testing.T) {
 	for _, c := range Registry() {
 		if c.Support == SupportAutomatic {
 			require.NotEmpty(t, c.VerifiedVersion, c.ID)
+			require.NotEmpty(t, c.VerifiedVersions, c.ID)
+			require.Contains(t, c.AllVerifiedVersions(), c.VerifiedVersion, c.ID)
 		}
 	}
+}
+
+func TestWorkBuddyKeepsOlderVerifiedVersions(t *testing.T) {
+	t.Setenv("AppData", t.TempDir())
+	var workbuddy Client
+	for _, c := range Registry() {
+		if c.ID == "workbuddy" {
+			workbuddy = c
+		}
+	}
+	require.ElementsMatch(t, []string{"5.11.3", "5.12.1", "5.13.2"}, workbuddy.AllVerifiedVersions())
+	require.Equal(t, adapter.VersionVerified, adapter.MatchClientVersion("5.12.1", workbuddy.AllVerifiedVersions()))
+	require.Equal(t, adapter.VersionDifferent, adapter.MatchClientVersion("5.12.10", workbuddy.AllVerifiedVersions()))
+}
+
+func TestVerifiedOverridesMergeHistoricalVersions(t *testing.T) {
+	t.Setenv("AppData", t.TempDir())
+	configDir := filepath.Join(os.Getenv("AppData"), "ai-client-configurator")
+	require.NoError(t, os.MkdirAll(configDir, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(configDir, "verified.json"), []byte(`{"workbuddy":["5.13.2","5.14.2"]}`), 0600))
+
+	list := applyLocalVerifiedOverrides([]Client{{ID: "workbuddy", VerifiedVersion: "5.13.2", VerifiedVersions: []string{"5.11.3", "5.12.1", "5.13.2"}}})
+	require.Equal(t, "5.14.2", list[0].VerifiedVersion)
+	require.ElementsMatch(t, []string{"5.11.3", "5.12.1", "5.13.2", "5.14.2"}, list[0].AllVerifiedVersions())
 }
 
 func TestNonAutomaticClientsHaveGuide(t *testing.T) {

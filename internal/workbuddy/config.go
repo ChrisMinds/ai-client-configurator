@@ -1,10 +1,12 @@
 package workbuddy
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"ai-client-configurator/internal/adapter"
@@ -67,6 +69,140 @@ func hasConfigEntry(entries []map[string]any, endpoint adapter.Endpoint) bool {
 		}
 	}
 	return false
+}
+
+// ConfiguredModel is the non-secret view of an existing WorkBuddy entry used
+// to pre-select already-configured models in the picker.
+type ConfiguredModel struct {
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	Options *Options `json:"options,omitempty"`
+}
+
+// ListConfigured returns WorkBuddy custom models already pointing at the
+// endpoint without extracting credential fields. Entries for other vendors or
+// endpoints are ignored and duplicate models collapse to the first one.
+func ListConfigured(path string, endpoint adapter.Endpoint) ([]ConfiguredModel, error) {
+	if !endpoint.Valid() {
+		return nil, nil
+	}
+	entries, err := loadRawEntries(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	seen := map[string]bool{}
+	models := make([]ConfiguredModel, 0, len(entries))
+	for _, entry := range entries {
+		vendor, _ := entry["vendor"].(string)
+		if vendor != "" && !strings.EqualFold(vendor, VendorCustom) {
+			continue
+		}
+		url, _ := entry["url"].(string)
+		if !sameEndpoint(url, endpoint.BaseV1) {
+			continue
+		}
+		id, _ := entry["id"].(string)
+		name, _ := entry["name"].(string)
+		idKey := adapter.NormalizeModelKey(id)
+		nameKey := adapter.NormalizeModelKey(name)
+		if idKey == "" && nameKey == "" {
+			continue
+		}
+		if (idKey != "" && seen[idKey]) || (nameKey != "" && seen[nameKey]) {
+			continue
+		}
+		if idKey != "" {
+			seen[idKey] = true
+		}
+		if nameKey != "" {
+			seen[nameKey] = true
+		}
+		item := ConfiguredModel{ID: id, Name: name}
+		if opts, ok := optionsFromEntry(entry); ok {
+			item.Options = &opts
+		}
+		models = append(models, item)
+	}
+	return models, nil
+}
+
+func optionsFromEntry(entry map[string]any) (Options, bool) {
+	managed := []string{
+		"supportsToolCall", "supportsImages", "supportsReasoning", "onlyReasoning",
+		"useCustomProtocol", "api", "reasoning", "maxInputTokens", "maxOutputTokens",
+	}
+	found := false
+	for _, key := range managed {
+		if _, ok := entry[key]; ok {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return Options{}, false
+	}
+	opts := Options{CanDisableThinking: true}
+	opts.SupportsToolCall, _ = entry["supportsToolCall"].(bool)
+	opts.SupportsImages, _ = entry["supportsImages"].(bool)
+	opts.SupportsReasoning, _ = entry["supportsReasoning"].(bool)
+	opts.OnlyReasoning, _ = entry["onlyReasoning"].(bool)
+	opts.UseCustomProtocol, _ = entry["useCustomProtocol"].(bool)
+	if api, _ := entry["api"].(string); api == ResponsesAPI {
+		opts.UseResponsesAPI = true
+	}
+	if reasoning, ok := entry["reasoning"].(map[string]any); ok {
+		if effort, _ := reasoning["defaultEffort"].(string); allowedEfforts[effort] {
+			opts.DefaultEffort = effort
+		}
+		if list, ok := reasoning["supportedEfforts"].([]any); ok {
+			for _, item := range list {
+				if effort, _ := item.(string); allowedEfforts[effort] {
+					opts.SupportedEfforts = append(opts.SupportedEfforts, effort)
+				}
+			}
+		}
+		if canDisable, ok := reasoning["canDisableThinking"].(bool); ok {
+			opts.CanDisableThinking = canDisable
+		}
+	}
+	opts.MaxInputTokens = positiveIntFromAny(entry["maxInputTokens"])
+	opts.MaxOutputTokens = positiveIntFromAny(entry["maxOutputTokens"])
+	normalized, err := normalizeOptions(opts)
+	if err != nil {
+		return Options{}, false
+	}
+	return normalized, true
+}
+
+func positiveIntFromAny(v any) *int {
+	switch n := v.(type) {
+	case json.Number:
+		if parsed, err := strconv.Atoi(n.String()); err == nil && parsed > 0 {
+			return &parsed
+		}
+	case float64:
+		if n > 0 && n == float64(int(n)) {
+			i := int(n)
+			return &i
+		}
+	case int:
+		if n > 0 {
+			return &n
+		}
+	case int64:
+		if n > 0 {
+			i := int(n)
+			return &i
+		}
+	case string:
+		if parsed, err := strconv.Atoi(strings.TrimSpace(n)); err == nil && parsed > 0 {
+			return &parsed
+		}
+	}
+	return nil
 }
 
 // ResponsesAPI is the WorkBuddy "api" value selecting the OpenAI Responses API.

@@ -6,21 +6,22 @@
 - 发布产物固定为：
   - `bin/AI-Client-Configurator-V<版本>.exe`
   - `bin/AI-Client-Configurator-V<版本>-win64.zip`（内含 exe、README 及许可/免责/隐私文档）
+  - 固定名副本 `bin/AI-Client-Configurator-latest.exe`、`bin/AI-Client-Configurator-latest-win64.zip`（供 `releases/download/latest/<文件名>` 与 GitHub `releases/latest/download/<文件名>` 这类不写版本号的下载地址使用）
 - 升版本步骤：
   1. 修改 `internal/app/app.go` 的 `Version` 与 `.workflow/release.yml` 的 `variables.RELEASE_TAG`；
   2. 重新生成图标与版本资源：`cd tools/versionres && go run . -icon ../../build/windows/icon.ico -version V<版本> -out ../../rsrc_windows_amd64.syso`；
   3. 构建：`go build -trimpath -buildvcs=false -tags desktop,production -ldflags "-H windowsgui -s -w" -o bin/AI-Client-Configurator-V<版本>.exe .`；
   4. 删除旧版本的 bin 产物，重新打包带版本号的 zip；
-  5. 生成 `bin/SHA256SUMS.txt`（格式 `<sha256>  <文件名>`），在 Gitee 创建 tag 为 `V<版本>` 的发行版，上传 exe 与 `SHA256SUMS.txt`；
+  5. 生成 `bin/SHA256SUMS.txt`（格式 `<sha256>  <文件名>`，包含版本号 exe 与 latest 别名 exe 两行），在 Gitee 创建 tag 为 `V<版本>` 的发行版，上传 exe、zip、latest 固定名副本与 `SHA256SUMS.txt`；
   6. 启动 exe 做冒烟验证，并检查文件属性中的 FileVersion / ProductVersion。
 
 ## 客户端适配基线
 
-- 每个真机验收过的客户端在 `internal/clients/registry.go` 的 `VerifiedVersion` 记录基线版本（只记录做过适配验收的 A 级客户端；B/C 手动客户端可留空）。
-- 检测时优先取注册表卸载项的 `DisplayVersion`（Electron 客户端的用户可见版本），其次读 exe 文件版本，CLI shim 再回退 `<exe> --version`；随后与 `VerifiedVersion` 比较。
-- 版本不一致时只做黄色「版本未验证」提示并写入检测原因，不阻断 A 级文件适配；B/C 客户端按各自配置模式展示引导信息或页面自动化入口。
+- 每个真机验收过的客户端在 `internal/clients/registry.go` 记录已验证版本：`VerifiedVersions` 保存全部已适配版本列表，`VerifiedVersion` 保存当前最新适配版本（只记录做过适配验收的 A 级客户端；B/C 手动客户端可留空）。
+- 检测时优先取注册表卸载项的 `DisplayVersion`（Electron 客户端的用户可见版本），其次读 exe 文件版本，CLI shim 再回退 `<exe> --version`；随后与 `VerifiedVersions` 列表比较，匹配任意一个已适配版本即视为已验证，老版本客户端升级配置器后仍保持兼容、不提示未验证。
+- 不在已验证版本列表中的版本只做黄色「版本未验证」提示并写入检测原因，不阻断 A 级文件适配；B/C 客户端按各自配置模式展示引导信息或页面自动化入口。
 - WorkBuddy 会监听 `models.json` 变化并自动重载，运行中可直接写入（`RequiresClose` 为 false）；其余文件适配客户端仍需先关闭再写入。
-- 适配新客户端或新版本后：更新对应 `VerifiedVersion`、README 的「已验证版本」列与本文件说明；如有随版本变化的行为（如 Codex `wire_api`），在对应适配器内按版本分支处理。
+- 适配新客户端或新版本后：把新版本追加到对应 `VerifiedVersions` 并更新 `VerifiedVersion` 为最新版本，不要删除已适配的老版本；同步更新 README 的「已验证版本」列与本文件说明；如有随版本变化的行为（如 Codex `wire_api`），在对应适配器内按检测到的版本分支处理。
 
 ## Claude Desktop（第三方推理模式）
 
@@ -47,7 +48,7 @@
 
 ## Gitee Go 云构建
 - `.workflow/build.yml`：推送到 `main` 时运行测试并交叉编译 Windows exe，只产出制品不发布。
-- `.workflow/release.yml`：推送 `V*` tag 时构建并调用 `release@gitee` 插件，自动创建/更新发行版并上传 exe、`SHA256SUMS.txt`、zip。
+- `.workflow/release.yml`：推送 `V*` tag 时构建并调用 `release@gitee` 插件，自动创建/更新发行版并上传 exe、`SHA256SUMS.txt`、zip 及 `AI-Client-Configurator-latest.exe` / `-latest-win64.zip` 固定名副本。
 - 构建逻辑在 `scripts/ci-build.sh`：Gitee Go 内置 `build@golang` 插件版本过旧，改用 `build@gcc` 的 Ubuntu 环境下载 Go 1.26.7；Linux runner 用 `GOOS=windows go test -exec=/bin/true ./...` 仅编译测试（项目依赖 Windows 包，不能直接在 Linux 运行），再用 `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -buildvcs=false -tags desktop,production` 交叉编译。
 - 版本号从 `internal/app/app.go` 的 `Version` 读取；发版前需提交 `release-notes/V<版本>.md`，`release.yml` 通过 `release-notes/${RELEASE_TAG}.md` 作为发行版说明（Release 插件从仓库 commit 读取文件，不读构建产物里的临时文件）。
 - 流水线通过 `.workflow/release.yml` 顶部的 `variables.RELEASE_TAG` 把版本号传给 Release 阶段；每次升版本必须同步修改这个变量（`GITEE_PARAMS` 动态传参在 Gitee Go 上未生效，勿依赖）。`allowUpdate: true` 允许同标签重新发布时覆盖已有发行版。
@@ -56,7 +57,7 @@
 - GitHub 镜像仓库：`https://github.com/ChrisMinds/ai-client-configurator`（账号 `ChrisMinds`，公开，默认分支 `main`）。应用内自动更新仍只认 Gitee，GitHub 只作代码与发行版镜像。
 - 本地远端：`gitee` = `git@gitee.com:mintforge/ai-client-configurator.git`（SSH 密钥 `~/.ssh/id_ed25519_gitee`，`~/.ssh/config` 已配置 `Host gitee.com`）；`github` = `https://ChrisMinds@github.com/ChrisMinds/ai-client-configurator.git`（PAT 存在 Windows 凭据管理器，用户名 `ChrisMinds`，需 `repo`、`workflow` scope）；`publish` 同时推送两个仓库。`origin` 仍是旧 CNB 仓库，绝不推送。
 - 发版：在 `release` 分支提交（新提交身份用 `ChrisMinds <375048039+ChrisMinds@users.noreply.github.com>`，不修改 git config），`git push publish release:main`，再打 tag 并 `git push publish V<版本>`；Gitee Go 与 GitHub Actions 各自构建并创建发行版，发版前同样先提交 `release-notes/V<版本>.md`。
-- GitHub Actions：`.github/workflows/release.yml` 在 `V*` tag 触发，执行 `scripts/ci-build.sh` 后用 `gh release create` 上传 exe、zip、`SHA256SUMS.txt`；`.github/workflows/build.yml` 在推送 `main` 时仅构建校验。可选代码签名对应 GitHub secrets `SIGN_PFX_BASE64` / `SIGN_PFX_PASSWORD` 与变量 `SIGN_TIMESTAMP_URL`，未配置则跳过。
+- GitHub Actions：`.github/workflows/release.yml` 在 `V*` tag 触发，执行 `scripts/ci-build.sh` 后用 `gh release create` 上传 exe、zip、`SHA256SUMS.txt` 及 latest 固定名副本；`.github/workflows/build.yml` 在推送 `main` 时仅构建校验。可选代码签名对应 GitHub secrets `SIGN_PFX_BASE64` / `SIGN_PFX_PASSWORD` 与变量 `SIGN_TIMESTAMP_URL`，未配置则跳过。
 - `scripts/ci-build.sh` 两端共用：检测到已装 1.26.7 时复用（GitHub Actions 的 setup-go），否则下载到 `RUNNER_TEMP`（Gitee Go）；仅在设置 `GITEE_PARAMS` 时写入 `RELEASE_TAG`。
 
 ## 开源发布前检查
