@@ -260,7 +260,7 @@
       <div class="modal-head">
         <div>
           <h3 id="modalTitle">选择模型</h3>
-          <p id="modalSub">勾选要使用的模型；用「默认」指定默认模型；WorkBuddy 可点「高级」或「按推荐设置能力」。</p>
+          <p id="modalSub">勾选要使用的模型；为首选模型点击「设为首选」。</p>
         </div>
         <button id="modalClose" class="ghost">关闭</button>
       </div>
@@ -277,7 +277,7 @@
             <option value="family">按系列分组</option>
           </select>
         </label>
-        <span class="modal-toolbar-hint">「默认」决定单模型客户端写入哪个模型</span>
+        <span id="modalToolbarHint" class="modal-toolbar-hint"></span>
       </div>
       <div id="modalList" class="modal-list"></div>
       <div class="modal-foot">

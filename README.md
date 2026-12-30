@@ -1,6 +1,6 @@
 # AI 客户端配置器
 
-当前版本：V0.9.15
+当前版本：V0.9.16
 
 Windows 桌面工具（Go + Wails v2）：扫描本机已安装的 AI 编码客户端，把一个 OpenAI 兼容的第三方模型接口一键写入它们的配置。工具不绑定任何模型服务商，上游地址由使用者填写。
 
@@ -21,12 +21,12 @@ Windows 桌面工具（Go + Wails v2）：扫描本机已安装的 AI 编码客�
 
 说明：Qoder 桌面端（Qoder IDE）不支持自定义第三方模型，已从支持列表移除；Trae SOLO 已更名 TraeWork 并合并入全新的 TRAE（即 Trae IDE 条目），不再单独列出。Qoder CLI 实测 1.2.7，BYOK 需登录后走 `/model` 的 Custom 向导，保留 B 级文字引导。Trae IDE 实测 3.6.38（国际版）与 3.4.46（CN），对这两个版本开放 B 级页面自动化：工具带 `--remote-debugging-port` 启动 Trae，通过 CDP 在「设置 → 模型」添加或更新自定义模型「AI 客户端配置器 · 模型 ID」并完成连通性测试，完成后自动关闭 Trae；未登记版本自动回退到手动配置引导。定制的模型条目保存在 Trae 账号服务端，不写入本地配置文件。
 
-Claude Desktop 通过官方第三方推理模式接入：写入 `%LOCALAPPDATA%\Claude-3p\configLibrary\` 的本地配置（`inferenceProvider=gateway`、裸 origin 网关地址、`x-api-key` 静态 Key 与所选模型列表 `inferenceModels`，首个模型为默认），写入前需关闭 Claude，重启后生效；应用首次以第三方模式启动时会把 Key 用 Windows DPAPI 加密保存。之后可在登录或账号入口切回 claude.ai 官方模式。若已有其他推理提供方或其他网关地址的配置则不覆盖。
+Claude Desktop 通过官方第三方推理模式接入：写入 `%LOCALAPPDATA%\Claude-3p\configLibrary\` 的本地配置（`inferenceProvider=gateway`、裸 origin 网关地址、`x-api-key` 静态 Key 与所选模型列表 `inferenceModels`，首个（首选）模型作为默认模型），写入前需关闭 Claude，重启后生效；应用首次以第三方模式启动时会把 Key 用 Windows DPAPI 加密保存。之后可在登录或账号入口切回 claude.ai 官方模式。若已有其他推理提供方或其他网关地址的配置则不覆盖。
 
 ## 使用方式
 
 1. 填写接口地址（Base URL，`https://host` 或 `https://host/v1` 均可，工具会归一化；该地址会记住，下次启动自动填入）。
-2. 输入密钥（API Key），验证并拉取可用模型；点击「选择模型」勾选要用的模型，用每行的「默认」单选指定默认模型（首次勾选自动成为默认）。模型列表在工具栏可按「名称升序 / 名称降序 / 按系列分组」排序并记住偏好，排序结果不受上游返回顺序影响。WorkBuddy 还可用「按推荐设置能力」一键填好能力，或点单个模型的「高级」微调。
+2. 输入密钥（API Key），验证并拉取可用模型；点击「选择模型」：单模型客户端（Codex CLI、Claude Code、Aider、Trae IDE 页面自动化）为单选，直接选择要写入的模型；多模型客户端（WorkBuddy、Continue、Claude Desktop）勾选要写入的模型，并为其中一个点击「设为首选」，标记为「首选」的模型排在写入列表首位（Claude Desktop 会把它作为默认模型；WorkBuddy/Continue 写入全部模型并把首选排在首位，若客户端未自动选中请在客户端内选择一次）。模型列表在工具栏可按「名称升序 / 名称降序 / 按系列分组」排序并记住偏好，排序结果不受上游返回顺序影响。WorkBuddy 还可用「按推荐设置能力」一键填好能力，或点单个模型的「高级」微调。
 3. 勾选客户端，开始配置。
 
 ## 自动更新
@@ -49,7 +49,7 @@ Claude Desktop 通过官方第三方推理模式接入：写入 `%LOCALAPPDATA%\
 - 消除提示（推荐）：下载后先对压缩包右键 → 属性 → 勾选「解除锁定」→ 确定，再解压；若已解压，可对 exe 右键 → 属性 → 勾选「解除锁定」，或在 PowerShell 中执行：
 
 ```powershell
-Unblock-File -Path .\AI-Client-Configurator-V0.9.15.exe
+Unblock-File -Path .\AI-Client-Configurator-V0.9.16.exe
 ```
 
 每个新版本的 exe 哈希不同，升级后需要重新解除锁定。
@@ -57,23 +57,23 @@ Unblock-File -Path .\AI-Client-Configurator-V0.9.15.exe
 校验下载文件是否完整、未被篡改，可与发行版附件 `SHA256SUMS.txt` 对照：
 
 ```powershell
-Get-FileHash .\AI-Client-Configurator-V0.9.15.exe -Algorithm SHA256
+Get-FileHash .\AI-Client-Configurator-V0.9.16.exe -Algorithm SHA256
 ```
 
-输出哈希应与 `SHA256SUMS.txt` 中 `<sha256>  <文件名>` 的 `<sha256>` 一致（大小写不敏感），也可用 `certutil -hashfile .\AI-Client-Configurator-V0.9.15.exe SHA256`。
+输出哈希应与 `SHA256SUMS.txt` 中 `<sha256>  <文件名>` 的 `<sha256>` 一致（大小写不敏感），也可用 `certutil -hashfile .\AI-Client-Configurator-V0.9.16.exe SHA256`。
 
 ## 行为约定
 
 - API Key 只在本工具进程内存中使用，不写入本工具自身的配置文件或日志；按操作写入目标客户端后由对应客户端保存（客户端配置文件或用户环境变量，如 Codex 的 `AICC_API_KEY`），工具生成的备份文件会包含写入时的配置内容（含 Key），保存在对应客户端目录并最多保留 3 份。
 - WorkBuddy 会监听 `~/.workbuddy/models.json` 的变化并自动重载，运行中可直接写入，无需关闭或重启；列表未刷新时重开 WorkBuddy 即可。Codex CLI、Claude Code、Claude Desktop 仍需先关闭客户端再配置。
-- 模型多选按客户端能力分流：WorkBuddy、Continue、Claude Desktop 一次写入全部所选模型（默认模型由「默认」单选指定）；Codex CLI、Claude Code、Aider 的配置契约只保存一个模型，仅写入默认模型，其余模型需在客户端内切换，结果中会明确提示。
+- 模型选择按客户端能力分流：WorkBuddy、Continue、Claude Desktop 支持多选，写入全部所选模型，其中首选模型排在写入列表首位（Claude Desktop 会将其作为默认模型；WorkBuddy/Continue 若未自动选中，请在客户端内选择一次）；Codex CLI、Claude Code、Aider、Trae IDE 页面自动化的配置契约只保存一个模型，选择弹层为单选，仅写入所选模型。共享 Key 模式下同时勾选单模型与多模型客户端时，弹层为多选，单模型客户端仅写入首选模型，预览与结果中会明确提示。
 - 客户端安装在非常规目录时：检测会额外读取注册表卸载项的 `DisplayIcon` / `UninstallString`、`App Paths`，以及正在运行进程的可执行文件路径；仍找不到的可点击卡片上的「定位程序」手动选择 exe（如 WorkBuddy 装在 `D:\Apps\WorkBuddy\WorkBuddy.exe`），路径会记入本机配置，下次启动自动复用。
 - 配置检查只读结构，不提取、不展示已有凭据。
 - 写入前按客户端备份（同目录 `<文件名>.aicc-backup-<时间戳>`，最多 3 份），原子替换；保留无关字段与已有第三方配置，目标键已指向其他端点时报错不覆盖。配置结果区域提供「备份回滚」入口，可按客户端列出本工具创建的备份并恢复（恢复前会再次备份当前配置），界面只显示成功/失败。
 - Codex CLI 0.95.0 及更新版本写入 `wire_api = "responses"`，0.94.0 及更早版本根据 `codex --version` 自动写入 `wire_api = "chat"`。
 - 输出上限：WorkBuddy 在按模型「高级」里设置输入/输出 token 上限；其他客户端的输出上限将随各自的高级配置提供，未设置时使用客户端默认。第三步不再放置全局输出上限，保持“确认 + 开始”的简洁。
-- WorkBuddy 选中后，「选择模型」弹层中每行显示能力标签（工具/图片/思考）与「默认」单选，右侧提供「高级」按钮按该模型单独配置工具调用、图片输入、思考模式、仅思考模式、允许关闭思考、自定义协议、OpenAI Responses API、默认/支持的思考强度以及输入/输出 token 上限；「按推荐设置能力」会按模型名称自动填好推荐配置，高级弹层内也有「使用推荐」。未配置的模型仍按保守默认写入并保留已有字段。
-- B/C 级（需手动或辅助配置）客户端卡片提供「配置引导」入口：弹层展示分步操作说明，并自动带入当前 Base URL 与已选默认模型，支持一键复制；「说明」按钮通过系统浏览器打开官方文档。
+- WorkBuddy 选中后，「选择模型」弹层中每行显示能力标签（工具/图片/思考），已选行可点击「设为首选」指定首选模型，右侧提供「高级」按钮按该模型单独配置工具调用、图片输入、思考模式、仅思考模式、允许关闭思考、自定义协议、OpenAI Responses API、默认/支持的思考强度以及输入/输出 token 上限；「按推荐设置能力」会按模型名称自动填好推荐配置，高级弹层内也有「使用推荐」。未配置的模型仍按保守默认写入并保留已有字段。
+- B/C 级（需手动或辅助配置）客户端卡片提供「配置引导」入口：弹层展示分步操作说明，并自动带入当前 Base URL 与已选首选模型，支持一键复制；「说明」按钮通过系统浏览器打开官方文档。
 - Trae IDE 页面自动化只对 `internal/pageauto/recipes/trae-ide.yaml` 中 `versions` 精确登记的版本运行，配置前需关闭 Trae；配方按步骤拆分，新版本界面未变时只要把版本 `extends` 到共享基配方，局部变化时用 `overrides` 只覆盖变化的步骤；未登记版本自动回退手动引导。
 - 一个客户端失败不影响其他客户端的独立事务，逐项报告结果。
 - 完整设计文档见 [docs/ai-client-configurator-feasibility.md](docs/ai-client-configurator-feasibility.md)。
@@ -99,7 +99,7 @@ Get-FileHash .\AI-Client-Configurator-V0.9.15.exe -Algorithm SHA256
 依赖：Go 1.26+（Windows）、WebView2 运行时。
 
 ```bash
-go build -trimpath -buildvcs=false -tags desktop,production -ldflags "-H windowsgui -s -w" -o bin/AI-Client-Configurator-V0.9.15.exe .
+go build -trimpath -buildvcs=false -tags desktop,production -ldflags "-H windowsgui -s -w" -o bin/AI-Client-Configurator-V0.9.16.exe .
 go test ./...
 ```
 

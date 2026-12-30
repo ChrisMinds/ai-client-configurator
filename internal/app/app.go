@@ -29,7 +29,7 @@ import (
 
 // Version is the application version shown in the UI, window title and
 // Windows file properties.
-const Version = "0.9.15"
+const Version = "0.9.16"
 
 // App is the object Wails binds to the frontend. Endpoint is the
 // user-supplied OpenAI-compatible gateway; the tool ships without a default.
@@ -801,7 +801,7 @@ func (a *App) configurePageAutomation(req ConfigureRequest, client clients.Clien
 	}
 	note := ""
 	if len(models) > 1 {
-		note = fmt.Sprintf("；仅添加默认模型 %s，其余 %d 个模型需在 Trae 界面手动添加", models[0], len(models)-1)
+		note = fmt.Sprintf("；仅添加首选模型 %s，其余 %d 个模型需在 Trae 界面手动添加", models[0], len(models)-1)
 	}
 	base.Status = "configured"
 	base.Reason = fmt.Sprintf("已通过页面自动化添加/更新自定义模型「%s」并完成连通性测试%s", res.DisplayName, note)
@@ -866,12 +866,12 @@ func requestModelIDs(req ConfigureRequest) []string {
 }
 
 // singleModelNote explains that clients whose config contract holds one model
-// only receive the default (first selected) model.
+// only receive the preferred (first selected) model.
 func singleModelNote(models []string) string {
 	if len(models) <= 1 {
 		return ""
 	}
-	return fmt.Sprintf("；仅写入默认模型 %s，其余 %d 个模型需在客户端内切换", models[0], len(models)-1)
+	return fmt.Sprintf("；仅写入首选模型 %s，其余 %d 个模型需在客户端内切换", models[0], len(models)-1)
 }
 
 // allowedModelsForKey revalidates selected models server-side so the desktop

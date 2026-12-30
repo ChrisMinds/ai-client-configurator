@@ -81,7 +81,7 @@ func TestConfigureSingleModelContractClientsWriteDefaultOnly(t *testing.T) {
 	require.Len(t, resp.Results, 2)
 	for _, result := range resp.Results {
 		require.Equal(t, "configured", result.Status, result.ClientID+": "+result.Reason)
-		require.Contains(t, result.Reason, "仅写入默认模型 model-a")
+		require.Contains(t, result.Reason, "仅写入首选模型 model-a")
 	}
 
 	claudeData, err := os.ReadFile(filepath.Join(home, ".claude", "settings.json"))

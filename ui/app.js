@@ -2,7 +2,7 @@
 // 因此应为 window.go.app.App（兼容结构体位于 main 包的构建方式）。
 const App = (window.go && (window.go.app?.App || window.go.main?.App)) || null;
 // Clients whose config contract holds a list of models; every other writable
-// client only receives the default (first selected) model.
+// client saves only the preferred (first selected) model.
 const MULTI_MODEL_CLIENTS = new Set(['workbuddy', 'continue', 'claude-desktop']);
 let clients = [];
 let selected = new Set();
@@ -129,6 +129,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       document.getElementById('sharedKey').classList.toggle('hidden', keyMode !== 'shared');
       document.getElementById('sharedModelArea').classList.toggle('hidden', keyMode !== 'shared');
       renderClients();
+      renderSharedModelPicker();
       updatePreview();
     };
   });
@@ -726,6 +727,7 @@ async function scan(options = {}) {
     });
   }
   renderClients();
+  renderSharedModelPicker();
   updatePreview();
   renderResults([]);
 }
@@ -747,30 +749,79 @@ function autoCapable(item) {
   return item.support === 'A' || Boolean(item.ui_automation_ready);
 }
 
+function multiModelHint(ids) {
+  const hasClaude = ids.includes('claude-desktop');
+  const hasOrderOnly = ids.some((id) => id === 'workbuddy' || id === 'continue');
+  if (hasClaude && hasOrderOnly) {
+    return '全部写入；Claude Desktop 以首选作为默认模型，WorkBuddy/Continue 把首选排在列表首位';
+  }
+  if (hasClaude) return '全部写入；首选模型会作为 Claude Desktop 的默认模型';
+  return '全部写入；首选排在列表首位（若客户端未自动选中，请在客户端内选择一次）';
+}
+
+function sharedPickContext() {
+  const ids = [...selected].filter((id) => clientById(id));
+  const single = ids.filter((id) => !MULTI_MODEL_CLIENTS.has(id));
+  const multi = ids.filter((id) => MULTI_MODEL_CLIENTS.has(id));
+  if (ids.length && !multi.length) {
+    return {
+      single: true,
+      sub: `${single.map(clientName).join('、')} 一次只保存 1 个模型，请选择要写入的模型。`,
+      hint: '',
+    };
+  }
+  if (ids.length && !single.length) {
+    return {
+      single: false,
+      sub: '勾选要使用的模型；为首选模型点击「设为首选」。',
+      hint: multiModelHint(multi),
+    };
+  }
+  return {
+    single: false,
+    sub: '勾选要使用的模型；为首选模型点击「设为首选」。',
+    hint: '单模型客户端只写入首选模型；多模型客户端写入全部',
+  };
+}
+
+function clientPickContext(clientId) {
+  if (!MULTI_MODEL_CLIENTS.has(clientId)) {
+    return { single: true, sub: '此客户端一次只保存 1 个模型，请选择要写入的模型。', hint: '' };
+  }
+  return {
+    single: false,
+    sub: '勾选要使用的模型；为首选模型点击「设为首选」。',
+    hint: multiModelHint([clientId]),
+  };
+}
+
 function modelSummary(list, placeholder) {
   if (!list.length) return placeholder || '尚未选择模型';
   if (list.length === 1) return list[0];
-  return `${list[0]}（默认） +${list.length - 1} 个`;
+  return `${list[0]}（首选） +${list.length - 1} 个`;
 }
 
 function buildModelPicker(models, selectedList, onPick, extra = {}) {
+  const single = Boolean(extra.single);
+  const shownList = single ? selectedList.slice(0, 1) : selectedList;
   const row = document.createElement('div');
-  row.className = 'model-picker' + (selectedList.length ? ' has-value' : '');
-  if (selectedList.length) {
+  row.className = 'model-picker' + (shownList.length ? ' has-value' : '');
+  if (shownList.length) {
     const box = document.createElement('div');
     box.className = 'model-selected';
-    selectedList.forEach((name, index) => {
+    shownList.forEach((name, index) => {
+      const preferred = !single && index === 0;
       const chip = document.createElement('span');
-      chip.className = 'model-chip' + (index === 0 ? ' default' : '');
-      chip.title = index === 0 ? `${name}（默认模型）` : name;
+      chip.className = 'model-chip' + (preferred ? ' default' : '');
+      chip.title = preferred ? `${name}（首选模型）` : name;
       const text = document.createElement('span');
       text.className = 'model-chip-name';
       text.textContent = name;
       chip.appendChild(text);
-      if (index === 0) {
+      if (preferred) {
         const tag = document.createElement('span');
         tag.className = 'model-chip-tag';
-        tag.textContent = '默认';
+        tag.textContent = '首选';
         chip.appendChild(tag);
       }
       box.appendChild(chip);
@@ -779,8 +830,8 @@ function buildModelPicker(models, selectedList, onPick, extra = {}) {
   } else {
     const summary = document.createElement('span');
     summary.className = 'model-summary';
-    summary.textContent = modelSummary(selectedList);
-    summary.title = selectedList.join('、');
+    summary.textContent = modelSummary(shownList);
+    summary.title = shownList.join('、');
     row.appendChild(summary);
   }
   const btn = document.createElement('button');
@@ -796,6 +847,9 @@ function buildModelPicker(models, selectedList, onPick, extra = {}) {
       models,
       selected: selectedList,
       workbuddyAdvanced,
+      single,
+      sub: extra.sub || '',
+      hint: extra.hint || '',
       onDone: onPick,
     });
   };
@@ -803,17 +857,34 @@ function buildModelPicker(models, selectedList, onPick, extra = {}) {
   return row;
 }
 
-function openModelPicker({ title, models, selected: current, workbuddyAdvanced = false, onDone }) {
-  modalState = { models, selected: current.slice(), workbuddyAdvanced: Boolean(workbuddyAdvanced), onDone };
+function openModelPicker({ title, models, selected: current, workbuddyAdvanced = false, single = false, sub = '', hint = '', onDone }) {
+  modalState = {
+    models,
+    selected: current.slice(),
+    workbuddyAdvanced: Boolean(workbuddyAdvanced),
+    single: Boolean(single),
+    onDone,
+  };
   document.getElementById('modalTitle').textContent = title;
-  const sub = document.getElementById('modalSub');
-  if (sub) {
-    sub.textContent = modalState.workbuddyAdvanced
-      ? '勾选要使用的模型；用「默认」指定默认模型；点「高级」或「按推荐设置能力」配置 WorkBuddy。'
-      : '勾选要使用的模型；用「默认」指定默认模型；单模型客户端只写入默认模型。';
+  const subEl = document.getElementById('modalSub');
+  if (subEl) {
+    let text = sub || (modalState.single
+      ? '请选择要写入的模型（该客户端一次只保存 1 个模型）。'
+      : '勾选要使用的模型；为首选模型点击「设为首选」。');
+    if (modalState.workbuddyAdvanced && !modalState.single) {
+      text += '可点「高级」或「按推荐设置能力」配置 WorkBuddy。';
+    }
+    subEl.textContent = text;
+  }
+  const hintEl = document.getElementById('modalToolbarHint');
+  if (hintEl) {
+    hintEl.textContent = hint || '';
+    hintEl.classList.toggle('hidden', !hint);
   }
   const recommendBtn = document.getElementById('modalRecommend');
-  if (recommendBtn) recommendBtn.classList.toggle('hidden', !modalState.workbuddyAdvanced);
+  if (recommendBtn) recommendBtn.classList.toggle('hidden', !modalState.workbuddyAdvanced || modalState.single);
+  const selectAllBtn = document.getElementById('modalSelectAll');
+  if (selectAllBtn) selectAllBtn.classList.toggle('hidden', modalState.single);
   document.getElementById('modalSearch').value = '';
   renderModalList();
   document.getElementById('modelModal').classList.remove('hidden');
@@ -825,11 +896,24 @@ function closeModelPicker() {
   document.getElementById('modelModal').classList.add('hidden');
 }
 
+function selectSingleModel(m) {
+  if (!modalState) return;
+  modalState.selected = [m];
+  renderModalList();
+}
+
+function setPreferredModel(m) {
+  if (!modalState) return;
+  modalState.selected = [m, ...modalState.selected.filter((x) => x !== m)];
+  renderModalList();
+}
+
 function renderModalList() {
   const box = document.getElementById('modalList');
   const scrollTop = box.scrollTop;
   box.innerHTML = '';
   if (!modalState) return;
+  const single = Boolean(modalState.single);
   const q = document.getElementById('modalSearch').value.trim().toLowerCase();
   const filtered = modalState.models.filter((m) => !q || m.toLowerCase().includes(q));
   if (!filtered.length) {
@@ -843,21 +927,32 @@ function renderModalList() {
     const checked = idx >= 0;
     const row = document.createElement('div');
     row.className = 'modal-option' + (checked ? ' checked' : '');
+    if (single) {
+      row.onclick = (e) => {
+        if (e.target.closest('input, button, label')) return;
+        selectSingleModel(m);
+      };
+    }
     const main = document.createElement('label');
     main.className = 'modal-option-main';
-    const cb = document.createElement('input');
-    cb.type = 'checkbox';
-    cb.checked = checked;
-    cb.onchange = () => {
+    const input = document.createElement('input');
+    input.type = single ? 'radio' : 'checkbox';
+    if (single) input.name = 'modelSingle';
+    input.checked = single ? modalState.selected[0] === m : checked;
+    input.onchange = () => {
+      if (single) {
+        if (input.checked) selectSingleModel(m);
+        return;
+      }
       const cur = modalState.selected.indexOf(m);
-      if (cb.checked) {
+      if (input.checked) {
         if (cur < 0) modalState.selected.push(m);
       } else if (cur >= 0) {
         modalState.selected.splice(cur, 1);
       }
       renderModalList();
     };
-    main.appendChild(cb);
+    main.appendChild(input);
     const name = document.createElement('span');
     name.className = 'opt-name';
     name.textContent = m;
@@ -883,18 +978,27 @@ function renderModalList() {
       row.appendChild(chips);
     }
 
-    const def = document.createElement('input');
-    def.type = 'radio';
-    def.name = 'modelDefault';
-    def.className = 'opt-default';
-    def.checked = idx === 0;
-    def.title = '设为默认模型';
-    def.onchange = () => {
-      const rest = modalState.selected.filter((x) => x !== m);
-      modalState.selected = [m, ...rest];
-      renderModalList();
-    };
-    row.appendChild(def);
+    if (!single && checked) {
+      if (idx === 0) {
+        const badge = document.createElement('span');
+        badge.className = 'opt-preferred-badge';
+        badge.textContent = '首选';
+        badge.title = '首选模型';
+        row.appendChild(badge);
+      } else {
+        const pref = document.createElement('button');
+        pref.type = 'button';
+        pref.className = 'opt-preferred-btn';
+        pref.textContent = '设为首选';
+        pref.title = '设为已选模型中的首选模型';
+        pref.onclick = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setPreferredModel(m);
+        };
+        row.appendChild(pref);
+      }
+    }
 
     if (modalState.workbuddyAdvanced) {
       const adv = document.createElement('button');
@@ -916,9 +1020,13 @@ function renderModalList() {
   box.scrollTop = scrollTop;
   const count = document.getElementById('modalCount');
   const n = modalState.selected.length;
-  count.textContent = n
-    ? `已选 ${n} 个，默认：${modalState.selected[0]}`
-    : '尚未选择模型';
+  if (single) {
+    count.textContent = n ? `已选：${modalState.selected[0]}` : '尚未选择模型';
+  } else {
+    count.textContent = n
+      ? `已选 ${n} 个，首选：${modalState.selected[0]}`
+      : '尚未选择模型';
+  }
 }
 
 function confirmModelPicker() {
@@ -945,6 +1053,7 @@ function renderClients() {
         if (selected.has(c.id)) selected.delete(c.id);
         else selected.add(c.id);
         renderClients();
+        renderSharedModelPicker();
         updatePreview();
         syncWorkbuddySelection();
       };
@@ -958,6 +1067,7 @@ function renderClients() {
       cb.onchange = () => {
         if (cb.checked) selected.add(c.id); else selected.delete(c.id);
         renderClients();
+        renderSharedModelPicker();
         updatePreview();
         syncWorkbuddySelection();
       };
@@ -1097,13 +1207,19 @@ function renderClients() {
       field.appendChild(row);
       card.appendChild(field);
       if (state.models.length) {
+        const pickCtx = clientPickContext(c.id);
         const modelBox = document.createElement('div');
         modelBox.className = 'model-list';
         modelBox.appendChild(buildModelPicker(state.models, state.selected, (picked) => {
           state.selected = picked;
           renderClients();
           updatePreview();
-        }, { workbuddyAdvanced: c.id === 'workbuddy' }));
+        }, {
+          workbuddyAdvanced: c.id === 'workbuddy',
+          single: pickCtx.single,
+          sub: pickCtx.sub,
+          hint: pickCtx.hint,
+        }));
         card.appendChild(modelBox);
       }
     }
@@ -1180,11 +1296,15 @@ async function loadSharedModels() {
   setModelStatus(`验证成功，获取到 ${sharedModels.length} 个模型。`, 'ok');
   updatePreview();
   const initialSelected = sharedSelected.slice();
+  const pHint = sharedPickContext();
   openModelPicker({
     title: '选择模型',
     models: sharedModels,
     selected: sharedSelected,
     workbuddyAdvanced: selected.has('workbuddy'),
+    single: pHint.single,
+    sub: pHint.sub,
+    hint: pHint.hint,
     onDone: (picked) => {
       if (!sameSelection(picked, initialSelected)) sharedSelectionTouched = true;
       sharedSelected = picked;
@@ -1202,12 +1322,18 @@ function renderSharedModelPicker() {
   const box = document.getElementById('modelList');
   box.innerHTML = '';
   if (!sharedModels.length) return;
+  const ctx = sharedPickContext();
   box.appendChild(buildModelPicker(sharedModels, sharedSelected, (picked) => {
     if (!sameSelection(picked, sharedSelected)) sharedSelectionTouched = true;
     sharedSelected = picked;
     renderSharedModelPicker();
     updatePreview();
-  }, { workbuddyAdvanced: () => selected.has('workbuddy') }));
+  }, {
+    workbuddyAdvanced: () => selected.has('workbuddy'),
+    single: ctx.single,
+    sub: ctx.sub,
+    hint: ctx.hint,
+  }));
 }
 
 async function syncWorkbuddySelection() {
@@ -1229,6 +1355,10 @@ function updateIndependentHint() {
     : '选完客户端后，在「选择客户端」的卡片内分别填写 Key 并验证（还没有勾选客户端，请先点击下方要配置的客户端，卡片内会出现 Key 输入框）。';
 }
 
+function writtenModelIDs(clientId, list) {
+  return MULTI_MODEL_CLIENTS.has(clientId) ? list : list.slice(0, 1);
+}
+
 function updatePreview() {
   updateIndependentHint();
   const preview = document.getElementById('preview');
@@ -1246,28 +1376,36 @@ function updatePreview() {
       preview.textContent = `将配置：${names.join('、')}。请先在「接入地址与 Key」中验证 Key 并选择模型。`;
       return;
     }
-    const sentences = [`将配置：${names.join('、')}（${ms.join('、')}）。`];
-    if (ms.length > 1) {
-      const multi = ids.filter((id) => MULTI_MODEL_CLIENTS.has(id)).map(clientName);
-      const single = ids.filter((id) => !MULTI_MODEL_CLIENTS.has(id)).map(clientName);
-      if (multi.length) sentences.push(`${multi.join('、')}写入全部模型。`);
-      if (single.length) sentences.push(`${single.join('、')}仅写入默认模型 ${ms[0]}。`);
-    }
-    preview.textContent = sentences.join('');
-  } else {
-    const missing = ids.filter((id) => !(clientState[id] && clientState[id].selected.length));
-    if (missing.length) {
-      preview.textContent = `请为 ${missing.map(clientName).join('、')} 输入 Key 并选择模型。`;
+    const first = ms[0];
+    const single = ids.filter((id) => !MULTI_MODEL_CLIENTS.has(id)).map(clientName);
+    const multi = ids.filter((id) => MULTI_MODEL_CLIENTS.has(id)).map(clientName);
+    if (single.length && !multi.length) {
+      preview.textContent = `将配置：${names.join('、')}（${first}）。`;
       return;
     }
-    const details = ids.map((id) => {
-      const list = clientState[id].selected;
-      const shown = MULTI_MODEL_CLIENTS.has(id) ? list : list.slice(0, 1);
-      return `${clientName(id)}（${shown.join('、')}）`;
-    });
-    const trimmed = ids.some((id) => !MULTI_MODEL_CLIENTS.has(id) && clientState[id].selected.length > 1);
-    preview.textContent = `将配置：${details.join('、')}。` + (trimmed ? '单模型客户端仅写入第一个模型。' : '');
+    if (single.length && multi.length) {
+      preview.textContent = `将配置：${names.join('、')}。${multi.join('、')}写入全部所选模型（${ms.join('、')}）；${single.join('、')}仅写入首选模型 ${first}。`;
+      return;
+    }
+    preview.textContent = `将配置：${names.join('、')}（${ms.join('、')}）。`
+      + (ms.length > 1 ? `${multi.join('、')}写入全部模型。` : '');
+    return;
   }
+  const missing = ids.filter((id) => !(clientState[id] && clientState[id].selected.length));
+  if (missing.length) {
+    preview.textContent = `请为 ${missing.map(clientName).join('、')} 输入 Key 并选择模型。`;
+    return;
+  }
+  const details = ids.map((id) => {
+    const list = clientState[id].selected;
+    const shown = writtenModelIDs(id, list);
+    return `${clientName(id)}（${shown.join('、')}）`;
+  });
+  const trimmed = ids.some((id) => {
+    const list = clientState[id].selected;
+    return !MULTI_MODEL_CLIENTS.has(id) && list.length > 1;
+  });
+  preview.textContent = `将配置：${details.join('、')}。` + (trimmed ? '单模型客户端仅写入首选模型。' : '');
 }
 
 async function configure() {
@@ -1286,26 +1424,28 @@ async function configure() {
     const requests = [];
     if (keyMode === 'shared') {
       if (!sharedKey || !sharedSelected.length) return alert('请先点击「验证并获取模型」并选择模型');
-      [...selected].forEach((id) =>
+      [...selected].forEach((id) => {
+        const modelIDs = writtenModelIDs(id, sharedSelected);
         requests.push({
           client_id: id,
-          model_id: sharedSelected[0],
-          model_ids: sharedSelected,
+          model_id: modelIDs[0],
+          model_ids: modelIDs,
           api_key: sharedKey,
-          ...workbuddyExtraOptions(id, sharedSelected),
-        })
-      );
+          ...workbuddyExtraOptions(id, modelIDs),
+        });
+      });
     } else {
       for (const id of selected) {
         const state = clientState[id] || {};
         if (!state.key) return alert(`请为 ${clientName(id)} 输入 Key`);
         if (!state.selected || !state.selected.length) return alert(`请为 ${clientName(id)} 选择模型`);
+        const modelIDs = writtenModelIDs(id, state.selected);
         requests.push({
           client_id: id,
-          model_id: state.selected[0],
-          model_ids: state.selected,
+          model_id: modelIDs[0],
+          model_ids: modelIDs,
           api_key: state.key,
-          ...workbuddyExtraOptions(id, state.selected),
+          ...workbuddyExtraOptions(id, modelIDs),
         });
       }
     }
@@ -1340,9 +1480,11 @@ async function testSharedModel() {
   testingModel = true;
   btn.disabled = true;
   const failed = [];
+  const ctx = sharedPickContext();
+  const toTest = ctx.single ? sharedSelected.slice(0, 1) : sharedSelected;
   try {
     if (!(await ensureEndpoint())) return;
-    for (const m of sharedSelected) {
+    for (const m of toTest) {
       try {
         await App.TestModel(sharedKey, m);
       } catch (err) {
@@ -1354,7 +1496,7 @@ async function testSharedModel() {
     btn.disabled = false;
   }
   if (failed.length) return alert('部分模型测试失败：\n' + failed.join('\n'));
-  alert(`测试通过（${sharedSelected.length} 个模型）`);
+  alert(`测试通过（${toTest.length} 个模型）`);
 }
 
 function renderResults(results) {
