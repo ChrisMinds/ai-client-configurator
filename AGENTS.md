@@ -7,7 +7,7 @@
   - `bin/AI-Client-Configurator-V<版本>.exe`
   - `bin/AI-Client-Configurator-V<版本>-win64.zip`（内含 exe、README 及许可/免责/隐私文档）
 - 升版本步骤：
-  1. 修改 `internal/app/app.go` 的 `Version`；
+  1. 修改 `internal/app/app.go` 的 `Version` 与 `.workflow/release.yml` 的 `variables.RELEASE_TAG`；
   2. 重新生成图标与版本资源：`cd tools/versionres && go run . -icon ../../build/windows/icon.ico -version V<版本> -out ../../rsrc_windows_amd64.syso`；
   3. 构建：`go build -trimpath -buildvcs=false -tags desktop,production -ldflags "-H windowsgui -s -w" -o bin/AI-Client-Configurator-V<版本>.exe .`；
   4. 删除旧版本的 bin 产物，重新打包带版本号的 zip；
@@ -50,7 +50,7 @@
 - `.workflow/release.yml`：推送 `V*` tag 时构建并调用 `release@gitee` 插件，自动创建/更新发行版并上传 exe、`SHA256SUMS.txt`、zip。
 - 构建逻辑在 `scripts/ci-build.sh`：Gitee Go 内置 `build@golang` 插件版本过旧，改用 `build@gcc` 的 Ubuntu 环境下载 Go 1.26.7；Linux runner 用 `GOOS=windows go test -exec=/bin/true ./...` 仅编译测试（项目依赖 Windows 包，不能直接在 Linux 运行），再用 `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -buildvcs=false -tags desktop,production` 交叉编译。
 - 版本号从 `internal/app/app.go` 的 `Version` 读取；发版前需提交 `release-notes/V<版本>.md`，`release.yml` 通过 `release-notes/${RELEASE_TAG}.md` 作为发行版说明（Release 插件从仓库 commit 读取文件，不读构建产物里的临时文件）。
-- 流水线通过 `GITEE_PARAMS` 把算出的 `RELEASE_TAG` 传给 Release 阶段。
+- 流水线通过 `.workflow/release.yml` 顶部的 `variables.RELEASE_TAG` 把版本号传给 Release 阶段；每次升版本必须同步修改这个变量（`GITEE_PARAMS` 动态传参在 Gitee Go 上未生效，勿依赖）。`allowUpdate: true` 允许同标签重新发布时覆盖已有发行版。
 
 ## GitHub 镜像与双推送
 - GitHub 镜像仓库：`https://github.com/ChrisMinds/ai-client-configurator`（账号 `ChrisMinds`，公开，默认分支 `main`）。应用内自动更新仍只认 Gitee，GitHub 只作代码与发行版镜像。
