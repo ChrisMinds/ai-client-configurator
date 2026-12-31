@@ -11,12 +11,10 @@ import (
 	"time"
 
 	"ai-client-configurator/internal/adapter"
-	"ai-client-configurator/internal/aiderconf"
 	"ai-client-configurator/internal/claudeconf"
 	"ai-client-configurator/internal/claudedesktopconf"
 	"ai-client-configurator/internal/clients"
 	"ai-client-configurator/internal/codexconf"
-	"ai-client-configurator/internal/continueconf"
 	"ai-client-configurator/internal/filetx"
 	"ai-client-configurator/internal/pageauto"
 	"ai-client-configurator/internal/qoderconf"
@@ -30,7 +28,7 @@ import (
 
 // Version is the application version shown in the UI, window title and
 // Windows file properties.
-const Version = "0.9.19"
+const Version = "0.9.20"
 
 // App is the object Wails binds to the frontend. Endpoint is the
 // user-supplied OpenAI-compatible gateway; the tool ships without a default.
@@ -128,10 +126,8 @@ var allowedDocHosts = map[string]bool{
 	"docs.qoder.com":        true,
 	"docs.trae.ai":          true,
 	"docs.trae.cn":          true,
-	"docs.continue.dev":     true,
 	"code.claude.com":       true,
 	"claude.com":            true,
-	"aider.chat":            true,
 	"developers.openai.com": true,
 }
 
@@ -415,10 +411,6 @@ func clientConfigPath(client clients.Client) (string, error) {
 		return claudeconf.ConfigPathFromDir(dir), nil
 	case "claude-desktop":
 		return claudedesktopconf.AppliedConfigPath(dir), nil
-	case "aider":
-		return aiderconf.ConfigPathFromDir(dir), nil
-	case "continue":
-		return continueconf.ConfigPathFromDir(dir), nil
 	case "qoder", "qoder-cn":
 		return qoderconf.ConfigPathFromDir(dir), nil
 	}
@@ -666,32 +658,6 @@ func (a *App) configureOne(req ConfigureRequest, cache allowedModelsCache) Confi
 		base.Action = applied.Action
 		base.Backup = applied.Backup
 		base.Reason = fmt.Sprintf("已写入第三方推理配置（%d 个模型：%s）；重新打开 Claude Desktop 后生效", len(models), strings.Join(models, "、"))
-	case "aider":
-		applied, err := aiderconf.Apply(detection.ConfigDir, spec, 3)
-		if err != nil {
-			base.Status = "failed"
-			base.Reason = err.Error()
-			return base
-		}
-		base.Action = applied.Action
-		base.Backup = applied.Backup
-		base.Reason = "已写入 .aider.conf.yml" + singleModelNote(models)
-	case "continue":
-		specs := make([]adapter.Spec, 0, len(models))
-		for _, modelID := range models {
-			sp := spec
-			sp.ModelID = modelID
-			specs = append(specs, sp)
-		}
-		applied, err := continueconf.ApplyMany(detection.ConfigDir, specs, 3)
-		if err != nil {
-			base.Status = "failed"
-			base.Reason = err.Error()
-			return base
-		}
-		base.Action = applied.Action
-		base.Backup = applied.Backup
-		base.Reason = fmt.Sprintf("%s（%s）；在 IDE 中重新加载 Continue 生效", modelWriteSummary(applied.Added, applied.Updated), strings.Join(models, "、"))
 	case "qoder", "qoder-cn":
 		specs := make([]adapter.Spec, 0, len(models))
 		for _, modelID := range models {

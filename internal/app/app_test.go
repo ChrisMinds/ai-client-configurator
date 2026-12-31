@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -53,76 +52,45 @@ func fakeExecutable(t *testing.T, name string) string {
 	return path
 }
 
-func TestConfigureSingleModelContractClientsWriteDefaultOnly(t *testing.T) {
+func TestConfigureSingleModelContractClientWritesDefaultOnly(t *testing.T) {
 	home, _ := isolateAppConfig(t)
 	server := mockModelsServer(t, "model-a", "model-b")
-	overrides := map[string]string{
+	clients.SetPathOverrides(map[string]string{
 		"claude-code": fakeExecutable(t, "claude.exe"),
-		"aider":       fakeExecutable(t, "aider.exe"),
-	}
-	clients.SetPathOverrides(overrides)
+	})
 	t.Cleanup(func() { clients.SetPathOverrides(nil) })
 
 	a := &App{}
-	resp := a.Configure([]ConfigureRequest{
-		{
-			ClientID: "claude-code",
-			ModelIDs: []string{"model-a", "model-b"},
-			APIKey:   "sk-test",
-			BaseURL:  server.URL + "/v1",
-		},
-		{
-			ClientID: "aider",
-			ModelIDs: []string{"model-a", "model-b"},
-			APIKey:   "sk-test",
-			BaseURL:  server.URL + "/v1",
-		},
-	})
-	require.Len(t, resp.Results, 2)
-	for _, result := range resp.Results {
-		require.Equal(t, "configured", result.Status, result.ClientID+": "+result.Reason)
-		require.Contains(t, result.Reason, "仅写入首选模型 model-a")
-	}
+	resp := a.Configure([]ConfigureRequest{{
+		ClientID: "claude-code",
+		ModelIDs: []string{"model-a", "model-b"},
+		APIKey:   "sk-test",
+		BaseURL:  server.URL + "/v1",
+	}})
+	require.Len(t, resp.Results, 1)
+	result := resp.Results[0]
+	require.Equal(t, "configured", result.Status, result.ClientID+": "+result.Reason)
+	require.Contains(t, result.Reason, "仅写入首选模型 model-a")
 
 	claudeData, err := os.ReadFile(filepath.Join(home, ".claude", "settings.json"))
 	require.NoError(t, err)
 	require.Contains(t, string(claudeData), `"ANTHROPIC_MODEL": "model-a"`)
 	require.NotContains(t, string(claudeData), "model-b")
-
-	aiderData, err := os.ReadFile(filepath.Join(home, ".aider.conf.yml"))
-	require.NoError(t, err)
-	require.Contains(t, string(aiderData), "model: openai/model-a")
-	require.NotContains(t, string(aiderData), "model-b")
-}
-
-func TestConfigureContinueMaxOutputTokens(t *testing.T) {
-	home, _ := isolateAppConfig(t)
-	require.NoError(t, os.MkdirAll(filepath.Join(home, ".continue"), 0700))
-	server := mockModelsServer(t, "model-a")
-
-	a := &App{}
-	resp := a.Configure([]ConfigureRequest{{
-		ClientID:        "continue",
-		ModelID:         "model-a",
-		APIKey:          "sk-test",
-		BaseURL:         server.URL + "/v1",
-		MaxOutputTokens: 16,
-	}})
-	require.Equal(t, "configured", resp.Results[0].Status, resp.Results[0].Reason)
-	data, err := os.ReadFile(filepath.Join(home, ".continue", "config.yaml"))
-	require.NoError(t, err)
-	require.Contains(t, string(data), "maxTokens: 16")
 }
 
 func TestListBackupsAndRestoreBackup(t *testing.T) {
 	home, _ := isolateAppConfig(t)
-	require.NoError(t, os.MkdirAll(filepath.Join(home, ".continue"), 0700))
+	require.NoError(t, os.MkdirAll(filepath.Join(home, ".claude"), 0700))
+	clients.SetPathOverrides(map[string]string{
+		"claude-code": fakeExecutable(t, "claude.exe"),
+	})
+	t.Cleanup(func() { clients.SetPathOverrides(nil) })
 	server := mockModelsServer(t, "model-a", "model-b")
 
 	a := &App{}
 	resp := a.Configure([]ConfigureRequest{
-		{ClientID: "continue", ModelID: "model-a", APIKey: "sk-test", BaseURL: server.URL + "/v1"},
-		{ClientID: "continue", ModelID: "model-b", APIKey: "sk-test", BaseURL: server.URL + "/v1"},
+		{ClientID: "claude-code", ModelID: "model-a", APIKey: "sk-test", BaseURL: server.URL + "/v1"},
+		{ClientID: "claude-code", ModelID: "model-b", APIKey: "sk-test", BaseURL: server.URL + "/v1"},
 	})
 	for _, result := range resp.Results {
 		require.Equal(t, "configured", result.Status, result.Reason)
@@ -131,69 +99,43 @@ func TestListBackupsAndRestoreBackup(t *testing.T) {
 	groups, err := a.ListBackups()
 	require.NoError(t, err)
 	require.Len(t, groups, 1)
-	require.Equal(t, "continue", groups[0].ClientID)
-	require.Equal(t, filepath.Join(home, ".continue", "config.yaml"), groups[0].ConfigPath)
+	require.Equal(t, "claude-code", groups[0].ClientID)
+	require.Equal(t, filepath.Join(home, ".claude", "settings.json"), groups[0].ConfigPath)
 	require.Len(t, groups[0].Backups, 1)
 	backupName := groups[0].Backups[0].Name
 	require.NotEmpty(t, groups[0].Backups[0].Time)
 	require.NotZero(t, groups[0].Backups[0].Timestamp)
 
-	configPath := filepath.Join(home, ".continue", "config.yaml")
+	configPath := filepath.Join(home, ".claude", "settings.json")
 	before, err := os.ReadFile(configPath)
 	require.NoError(t, err)
-	require.Contains(t, string(before), "model: model-b")
+	require.Contains(t, string(before), "model-b")
 
-	res, err := a.RestoreBackup("continue", backupName)
+	res, err := a.RestoreBackup("claude-code", backupName)
 	require.NoError(t, err)
 	require.Equal(t, backupName, res.RestoredFrom)
 	require.NotEmpty(t, res.CurrentBackup)
-	require.Contains(t, res.Message, "Continue")
+	require.Contains(t, res.Message, "Claude Code")
 	restored, err := os.ReadFile(configPath)
 	require.NoError(t, err)
-	require.Contains(t, string(restored), "model: model-a")
+	require.Contains(t, string(restored), "model-a")
 	require.NotContains(t, string(restored), "model-b")
 
 	groups, err = a.ListBackups()
 	require.NoError(t, err)
 	require.Len(t, groups[0].Backups, 2)
 
-	undo, err := a.RestoreBackup("continue", res.CurrentBackup)
+	undo, err := a.RestoreBackup("claude-code", res.CurrentBackup)
 	require.NoError(t, err)
 	require.NotEmpty(t, undo.CurrentBackup)
 	undone, err := os.ReadFile(configPath)
 	require.NoError(t, err)
 	require.Equal(t, string(before), string(undone))
 
-	_, err = a.RestoreBackup("continue", "../config.yaml")
+	_, err = a.RestoreBackup("claude-code", "../settings.json")
 	require.ErrorContains(t, err, "备份文件名无效")
 	_, err = a.RestoreBackup("no-such-client", backupName)
 	require.ErrorContains(t, err, "未知客户端")
-}
-
-func TestConfigureContinueWritesAllSelectedModels(t *testing.T) {
-	home, _ := isolateAppConfig(t)
-	require.NoError(t, os.MkdirAll(filepath.Join(home, ".continue"), 0700))
-	server := mockModelsServer(t, "model-a", "model-b")
-
-	a := &App{}
-	resp := a.Configure([]ConfigureRequest{{
-		ClientID: "continue",
-		ModelIDs: []string{"model-a", "model-b"},
-		APIKey:   "sk-test",
-		BaseURL:  server.URL + "/v1",
-	}})
-	require.Len(t, resp.Results, 1)
-	result := resp.Results[0]
-	require.Equal(t, "configured", result.Status, result.Reason)
-	require.Contains(t, result.Reason, "已写入 2 个模型")
-	require.NotContains(t, result.Reason, "sk-test")
-
-	data, err := os.ReadFile(filepath.Join(home, ".continue", "config.yaml"))
-	require.NoError(t, err)
-	text := string(data)
-	require.Contains(t, text, "model: model-a")
-	require.Contains(t, text, "model: model-b")
-	require.True(t, strings.Contains(text, "- chat"))
 }
 
 func TestConfigureClaudeDesktopWritesThirdPartyInferenceConfig(t *testing.T) {
@@ -275,7 +217,6 @@ func TestAllowedExternalHost(t *testing.T) {
 	require.True(t, allowedExternalHost("docs.qoder.com"))
 	require.True(t, allowedExternalHost("docs.trae.ai"))
 	require.True(t, allowedExternalHost("docs.trae.cn"))
-	require.True(t, allowedExternalHost("DOCS.CONTINUE.DEV"))
 	require.True(t, allowedExternalHost("claude.com"))
 	require.False(t, allowedExternalHost("example.com"))
 	require.False(t, allowedExternalHost("evilgitee.com"))
@@ -332,8 +273,7 @@ func TestConfigureQoderWritesCustomProvider(t *testing.T) {
 }
 
 func TestConfigureCachesModelListPerKeyBatch(t *testing.T) {
-	home, _ := isolateAppConfig(t)
-	require.NoError(t, os.MkdirAll(filepath.Join(home, ".continue"), 0700))
+	_, _ = isolateAppConfig(t)
 	var hits int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/models" {
@@ -348,13 +288,16 @@ func TestConfigureCachesModelListPerKeyBatch(t *testing.T) {
 	}))
 	defer server.Close()
 
-	clients.SetPathOverrides(map[string]string{"claude-code": fakeExecutable(t, "claude.exe")})
+	clients.SetPathOverrides(map[string]string{
+		"claude-code": fakeExecutable(t, "claude.exe"),
+		"qoder":       fakeExecutable(t, "Qoder.exe"),
+	})
 	t.Cleanup(func() { clients.SetPathOverrides(nil) })
 
 	a := &App{}
 	resp := a.Configure([]ConfigureRequest{
 		{ClientID: "claude-code", ModelID: "model-a", APIKey: "sk-test", BaseURL: server.URL + "/v1"},
-		{ClientID: "continue", ModelID: "model-a", APIKey: "sk-test", BaseURL: server.URL + "/v1"},
+		{ClientID: "qoder", ModelID: "model-a", APIKey: "sk-test", BaseURL: server.URL + "/v1"},
 	})
 	require.Len(t, resp.Results, 2)
 	for _, result := range resp.Results {

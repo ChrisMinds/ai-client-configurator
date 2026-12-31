@@ -7,7 +7,7 @@
 | [Wails v2](https://github.com/wailsapp/wails) | 桌面窗口与 WebView2 绑定 | MIT |
 | [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys) | Windows 系统 API | BSD-3-Clause |
 | [pelletier/go-toml/v2](https://github.com/pelletier/go-toml) | Codex CLI 配置读写 | MIT |
-| [go.yaml.in/yaml/v3](https://pkg.go.dev/go.yaml.in/yaml/v3) | Aider / Continue 配置读写 | Apache-2.0（部分文件 MIT） |
+| [go.yaml.in/yaml/v3](https://pkg.go.dev/go.yaml.in/yaml/v3) | Trae 页面自动化配方解析 | Apache-2.0（部分文件 MIT） |
 | [stretchr/testify](https://github.com/stretchr/testify) | 单元测试（仅测试期） | MIT |
 | [tc-hib/winres](https://github.com/tc-hib/winres) | 构建期生成图标与版本资源（`tools/versionres`） | ISC |
 

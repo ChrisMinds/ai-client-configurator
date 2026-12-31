@@ -215,7 +215,7 @@ func probeClientVersion(client Client, exe string) string {
 	if client.ID == "codex-cli" {
 		return codexconf.ProbeVersion(exe)
 	}
-	if client.Edition == "cli" || client.ID == "continue" {
+	if client.Edition == "cli" {
 		return probeCommandVersion(exe)
 	}
 	return ""

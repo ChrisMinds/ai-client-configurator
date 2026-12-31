@@ -1,6 +1,6 @@
 # AI 客户端配置器
 
-当前版本：V0.9.19
+当前版本：V0.9.20
 
 Windows 桌面工具（Go + Wails v2）：扫描本机已安装的 AI 编码客户端，把一个 OpenAI 兼容的第三方模型接口一键写入它们的配置。工具不绑定任何模型服务商，上游地址由使用者填写。
 
@@ -12,8 +12,6 @@ Windows 桌面工具（Go + Wails v2）：扫描本机已安装的 AI 编码客�
 | Codex CLI | A 自动 | 0.180.0 | `~/.codex/config.toml` + 用户环境变量 `AICC_API_KEY` |
 | Claude Code | A 自动 | 2.1.358 | `~/.claude/settings.json` env 块 |
 | Claude Desktop | A 自动 | 20.3155.2 | `%LOCALAPPDATA%\Claude-3p\configLibrary\`（第三方推理 gateway + inferenceModels） |
-| Aider | A 自动 | 0.86.2 | `~/.aider.conf.yml`（`openai/` 前缀三键） |
-| Continue | A 自动 | 1.5.47 | `~/.continue/config.yaml`（roles=[chat,edit,apply]；支持 CLI `cn` 与 IDE 扩展） |
 | Qoder | A 自动 | 0.6.8 / 0.6.13 / 1.2.7（CLI） | `~/.qoder/settings.json` 的 `providers`（`qoder-custom-*` 自定义提供商，桌面端与 Qoder CLI 共用；运行中可直接写入，约 1 分钟内生效，需登录账号） |
 | Qoder CN | A 自动 | 0.6.13 | `~/.qoder-cn/settings.json` 的 `providers`（`qoder-custom-*` 自定义提供商；运行中可直接写入，约 1 分钟内生效，需登录账号） |
 | Trae IDE | B 辅助（页面自动化） | 3.6.38 / 3.4.46 | 仅对配方登记版本：关闭 Trae 后由工具带调试端口启动，在「设置 → 模型」自动添加/更新自定义模型；未登记版本回退手动引导 |
@@ -27,7 +25,7 @@ Claude Desktop 通过官方第三方推理模式接入：写入 `%LOCALAPPDATA%\
 ## 使用方式
 
 1. 填写接口地址（Base URL，`https://host` 或 `https://host/v1` 均可，工具会归一化；该地址会记住，下次启动自动填入）。
-2. 输入密钥（API Key），验证并拉取可用模型；点击「选择模型」：单模型客户端（Codex CLI、Claude Code、Aider、Trae IDE 页面自动化）为单选，直接选择要写入的模型；多模型客户端（WorkBuddy、Continue、Claude Desktop、Qoder、Qoder CN）勾选要写入的模型，并为其中一个点击「设为首选」，标记为「首选」的模型排在写入列表首位（Claude Desktop 会把它作为默认模型；WorkBuddy/Continue/Qoder/Qoder CN 写入全部模型并把首选排在首位，若客户端未自动选中请在客户端内选择一次）。模型列表在工具栏可按「名称升序 / 名称降序 / 按系列分组」排序并记住偏好，排序结果不受上游返回顺序影响。WorkBuddy 还可用「按推荐设置能力」一键填好能力，或点单个模型的「高级」微调。
+2. 输入密钥（API Key），验证并拉取可用模型；点击「选择模型」：单模型客户端（Codex CLI、Claude Code、Trae IDE 页面自动化）为单选，直接选择要写入的模型；多模型客户端（WorkBuddy、Claude Desktop、Qoder、Qoder CN）勾选要写入的模型，并为其中一个点击「设为首选」，标记为「首选」的模型排在写入列表首位（Claude Desktop 会把它作为默认模型；WorkBuddy/Qoder/Qoder CN 写入全部模型并把首选排在首位，若客户端未自动选中请在客户端内选择一次）。模型列表在工具栏可按「名称升序 / 名称降序 / 按系列分组」排序并记住偏好，排序结果不受上游返回顺序影响。WorkBuddy 还可用「按推荐设置能力」一键填好能力，或点单个模型的「高级」微调。
 3. 勾选客户端，开始配置。
 
 ## 自动更新
@@ -68,7 +66,7 @@ Get-FileHash .\AI-Client-Configurator-V0.9.17.exe -Algorithm SHA256
 
 - API Key 只在本工具进程内存中使用，不写入本工具自身的配置文件或日志；按操作写入目标客户端后由对应客户端保存（客户端配置文件或用户环境变量，如 Codex 的 `AICC_API_KEY`），工具生成的备份文件会包含写入时的配置内容（含 Key），保存在对应客户端目录并最多保留 3 份。
 - WorkBuddy 会监听 `~/.workbuddy/models.json` 的变化并自动重载，运行中可直接写入，无需关闭或重启；列表未刷新时重开 WorkBuddy 即可。Codex CLI、Claude Code、Claude Desktop 仍需先关闭客户端再配置。
-- 模型选择按客户端能力分流：WorkBuddy、Continue、Claude Desktop 支持多选，写入全部所选模型，其中首选模型排在写入列表首位（Claude Desktop 会将其作为默认模型；WorkBuddy/Continue 若未自动选中，请在客户端内选择一次）；Codex CLI、Claude Code、Aider、Trae IDE 页面自动化的配置契约只保存一个模型，选择弹层为单选，仅写入所选模型。共享 Key 模式下同时勾选单模型与多模型客户端时，弹层为多选，单模型客户端仅写入首选模型，预览与结果中会明确提示。
+- 模型选择按客户端能力分流：WorkBuddy、Claude Desktop 支持多选，写入全部所选模型，其中首选模型排在写入列表首位（Claude Desktop 会将其作为默认模型；WorkBuddy 若未自动选中，请在客户端内选择一次）；Codex CLI、Claude Code、Trae IDE 页面自动化的配置契约只保存一个模型，选择弹层为单选，仅写入所选模型。共享 Key 模式下同时勾选单模型与多模型客户端时，弹层为多选，单模型客户端仅写入首选模型，预览与结果中会明确提示。
 - 客户端安装在非常规目录时：检测会额外读取注册表卸载项的 `DisplayIcon` / `UninstallString`、`App Paths`，以及正在运行进程的可执行文件路径；仍找不到的可点击卡片上的「定位程序」手动选择 exe（如 WorkBuddy 装在 `D:\Apps\WorkBuddy\WorkBuddy.exe`），路径会记入本机配置，下次启动自动复用。
 - 配置检查只读结构，不提取、不展示已有凭据。
 - 写入前按客户端备份（同目录 `<文件名>.aicc-backup-<时间戳>`，最多 3 份），原子替换；保留无关字段与已有第三方配置，目标键已指向其他端点时报错不覆盖。配置结果区域提供「备份回滚」入口，可按客户端列出本工具创建的备份并恢复（恢复前会再次备份当前配置），界面只显示成功/失败。
@@ -90,7 +88,7 @@ Get-FileHash .\AI-Client-Configurator-V0.9.17.exe -Algorithm SHA256
 
 ## 免责声明
 
-本软件是第三方开源工具，与 WorkBuddy、Codex CLI、Claude Code、Claude Desktop、Aider、Continue、Qoder、Trae 等客户端的官方厂商无任何关联，也未获得其授权或认可；相关名称与商标归各自权利人所有。本软件按“现状”提供，不提供任何明示或默示担保，使用风险由使用者自行承担。请在使用前阅读 [DISCLAIMER.md](DISCLAIMER.md)。
+本软件是第三方开源工具，与 WorkBuddy、Codex CLI、Claude Code、Claude Desktop、Qoder、Trae 等客户端的官方厂商无任何关联，也未获得其授权或认可；相关名称与商标归各自权利人所有。本软件按“现状”提供，不提供任何明示或默示担保，使用风险由使用者自行承担。请在使用前阅读 [DISCLAIMER.md](DISCLAIMER.md)。
 
 ## 许可证
 

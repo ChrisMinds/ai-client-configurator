@@ -8,11 +8,9 @@ import (
 	"sync"
 
 	"ai-client-configurator/internal/adapter"
-	"ai-client-configurator/internal/aiderconf"
 	"ai-client-configurator/internal/claudeconf"
 	"ai-client-configurator/internal/claudedesktopconf"
 	"ai-client-configurator/internal/codexconf"
-	"ai-client-configurator/internal/continueconf"
 	"ai-client-configurator/internal/jsonx"
 	"ai-client-configurator/internal/qoderconf"
 )
@@ -168,42 +166,6 @@ func Registry() []Client {
 			SupportsBackup:    true,
 			ManualDoc:         "https://claude.com/docs/third-party/claude-desktop/overview",
 			Reason:            "写入 %LOCALAPPDATA%\\Claude-3p\\configLibrary 的第三方推理配置（gateway + inferenceModels）；需关闭 Claude 后写入，重启生效",
-		},
-		{
-			ID:                "aider",
-			DisplayName:       "Aider",
-			Edition:           "cli",
-			VerifiedVersion:   "0.86.2",
-			VerifiedVersions:  []string{"0.86.2"},
-			ExeNames:          []string{"aider.exe"},
-			RegistryNames:     []string{"Aider"},
-			ConfigDirs:        []string{`%USERPROFILE%`},
-			Support:           SupportAutomatic,
-			ConfigMode:        "file",
-			AutoAddModel:      true,
-			AutoSelectDefault: true,
-			RequiresClose:     false,
-			SupportsBackup:    true,
-			ManualDoc:         "https://aider.chat/docs/config/aider_conf.html",
-			Reason:            "写入 ~/.aider.conf.yml（model=openai/<模型>、openai-api-base、openai-api-key）",
-		},
-		{
-			ID:                "continue",
-			DisplayName:       "Continue",
-			Edition:           "ide-extension",
-			VerifiedVersion:   "1.5.47",
-			VerifiedVersions:  []string{"1.5.47"},
-			ExeNames:          []string{"continue.exe", "cn.exe"},
-			RegistryNames:     []string{"Continue"},
-			ConfigDirs:        []string{`%USERPROFILE%\.continue`},
-			Support:           SupportAutomatic,
-			ConfigMode:        "file",
-			AutoAddModel:      true,
-			AutoSelectDefault: false,
-			RequiresClose:     false,
-			SupportsBackup:    true,
-			ManualDoc:         "https://docs.continue.dev/customize/model-providers/top-level/openai",
-			Reason:            "写入 ~/.continue/config.yaml 并加 roles=[chat,edit,apply]；支持 Continue CLI (cn) 或 IDE 扩展，重新加载 Continue 生效",
 		},
 		{
 			ID:                "qoder",
@@ -401,8 +363,7 @@ func Detect(client Client, endpoint adapter.Endpoint) Detection {
 		}
 	} else if len(client.ExeNames) == 0 || client.Edition == "ide-extension" {
 		// Clients without their own binary (IDE extensions) count as installed
-		// when their config directory exists. Continue also ships a CLI (cn),
-		// so it may be either executable-based or extension-based.
+		// when their config directory exists.
 		if out.ConfigDir != "" && dirExists(out.ConfigDir) {
 			out.Installed = true
 			out.Reasons = append(out.Reasons, fmt.Sprintf("发现配置目录 %s", out.ConfigDir))
@@ -455,12 +416,6 @@ func inspectConfig(client Client, configDir string, endpoint adapter.Endpoint) (
 		return res.Status, res.Reason
 	case "claude-desktop":
 		res := claudedesktopconf.Inspect(configDir, endpoint)
-		return res.Status, res.Reason
-	case "aider":
-		res := aiderconf.Inspect(aiderconf.ConfigPathFromDir(configDir), endpoint)
-		return res.Status, res.Reason
-	case "continue":
-		res := continueconf.Inspect(continueconf.ConfigPathFromDir(configDir), endpoint)
 		return res.Status, res.Reason
 	case "qoder", "qoder-cn":
 		res := qoderconf.Inspect(qoderconf.ConfigPathFromDir(configDir), endpoint)

@@ -18,8 +18,8 @@ func testEndpoint(t *testing.T) adapter.Endpoint {
 	return ep
 }
 
-func TestRegistryHasNineClients(t *testing.T) {
-	require.Len(t, Registry(), 9)
+func TestRegistryHasSevenClients(t *testing.T) {
+	require.Len(t, Registry(), 7)
 }
 
 func TestDetectMissingClientIsNotInstalled(t *testing.T) {
@@ -125,42 +125,6 @@ func stubPersistedPath(t *testing.T) {
 	prev := persistedPathValues
 	persistedPathValues = func() []string { return nil }
 	t.Cleanup(func() { persistedPathValues = prev })
-}
-
-func TestDetectContinueViaCLIOrConfigDir(t *testing.T) {
-	stubPersistedPath(t)
-	home := t.TempDir()
-	binDir := t.TempDir()
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("PATH", binDir)
-
-	client := Client{
-		ID:            "continue-cli-test",
-		DisplayName:   "Continue Test",
-		Edition:       "ide-extension",
-		ExeNames:      []string{"continue.exe", "cn.exe"},
-		RegistryNames: []string{"NoSuchContinueRegistryXYZ"},
-		ConfigDirs:    []string{`%USERPROFILE%\.continue`},
-		Support:       SupportAutomatic,
-	}
-
-	// Neither CLI on PATH nor config dir: not installed.
-	d := Detect(client, testEndpoint(t))
-	require.False(t, d.Installed)
-
-	// Config directory alone (IDE extension form) counts as installed.
-	require.NoError(t, os.MkdirAll(filepath.Join(home, ".continue"), 0700))
-	d = Detect(client, testEndpoint(t))
-	require.True(t, d.Installed)
-	require.Contains(t, strings.Join(d.Reasons, " "), "发现配置目录")
-
-	// Fresh CLI install on PATH without a config directory is also installed.
-	home2 := t.TempDir()
-	t.Setenv("USERPROFILE", home2)
-	require.NoError(t, os.WriteFile(filepath.Join(binDir, "cn.cmd"), []byte("@echo off\r\n"), 0600))
-	d = Detect(client, testEndpoint(t))
-	require.True(t, d.Installed)
-	require.Equal(t, "cn.cmd", filepath.Base(d.ExePath))
 }
 
 func TestDetectOlderVerifiedVersionMatches(t *testing.T) {
@@ -343,10 +307,9 @@ func TestClaudeDesktopRegistryEntry(t *testing.T) {
 }
 
 func TestParseCommandVersionIgnoresWarnings(t *testing.T) {
-	out := "RequestsDependencyWarning: urllib3 (2.6.3) does not match\naider 0.86.2\n"
+	out := "RequestsDependencyWarning: urllib3 (2.6.3) does not match\nsomecli 0.86.2\n"
 	require.Equal(t, "0.86.2", parseCommandVersion(out))
 	require.Equal(t, "2.1.358", parseCommandVersion("2.1.358 (Claude Code)\r\n"))
-	require.Equal(t, "1.5.47", parseCommandVersion("1.5.47\n"))
 	require.Equal(t, "", parseCommandVersion("no version here"))
 }
 
