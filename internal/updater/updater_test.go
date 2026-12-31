@@ -7,7 +7,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -233,19 +236,58 @@ func TestWriteApplyScript(t *testing.T) {
 	require.NoError(t, WriteApplyScript(path))
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
-	require.Contains(t, string(data), "Copy-Item")
-	require.Contains(t, string(data), "Start-Process")
+	require.Equal(t, []byte{0xEF, 0xBB, 0xBF}, data[:3], "PowerShell 5.1 needs a UTF-8 BOM")
+	require.True(t, isASCIIOnly(data[3:]), "apply script must stay ASCII-only for ANSI code-page safety")
+	text := string(data)
+	require.Contains(t, text, "Copy-Item")
+	require.Contains(t, text, "Start-Process")
+	require.Contains(t, text, "apply-update.log")
+}
+
+func isASCIIOnly(data []byte) bool {
+	for _, b := range data {
+		if b >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+func TestApplyScriptParsesUnderWindowsPowerShell(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("requires Windows PowerShell")
+	}
+	ps, err := exec.LookPath("powershell.exe")
+	if err != nil {
+		t.Skip("powershell.exe not available")
+	}
+	path := filepath.Join(t.TempDir(), "apply-update.ps1")
+	require.NoError(t, WriteApplyScript(path))
+	quoted := strings.ReplaceAll(path, "'", "''")
+	cmd := exec.Command(ps, "-NoProfile", "-Command",
+		`$e=$null; [void][System.Management.Automation.Language.Parser]::ParseFile('`+quoted+`',[ref]$null,[ref]$e); if($e){ $e | ForEach-Object { Write-Output $_.Message }; exit 1 }`)
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "PowerShell failed to parse apply script: %s", string(out))
 }
 
 func TestTakeApplyFailureReadsAndRemovesMarker(t *testing.T) {
 	dir := t.TempDir()
 	path := ApplyResultPath(dir)
-	require.NoError(t, os.WriteFile(path, append([]byte{0xEF, 0xBB, 0xBF}, []byte("替换程序文件失败：locked\r\n")...), 0600))
+	require.NoError(t, os.WriteFile(path, append([]byte{0xEF, 0xBB, 0xBF}, []byte("REPLACE_FAILED|C:\\updates\\AI-Client-Configurator-V0.9.19.exe|locked\r\n")...), 0600))
 
 	got := takeApplyFailureFrom(dir)
-	require.Equal(t, "替换程序文件失败：locked", got)
+	require.Contains(t, got, "替换程序文件失败：locked")
+	require.Contains(t, got, "更新包位置：C:\\updates\\AI-Client-Configurator-V0.9.19.exe")
 	require.NoFileExists(t, path)
 	require.Equal(t, "", takeApplyFailureFrom(dir))
+
+	require.NoError(t, os.WriteFile(path, []byte("RELAUNCH_FAILED|C:\\updates\\new.exe|spawn failed"), 0600))
+	got = takeApplyFailureFrom(dir)
+	require.Contains(t, got, "未能自动重启：spawn failed")
+	require.Contains(t, got, "请手动打开程序")
+
+	require.NoError(t, os.WriteFile(path, []byte("旧格式失败信息"), 0600))
+	require.Equal(t, "旧格式失败信息", takeApplyFailureFrom(dir))
 }
 
 func TestApplyScriptBacksUpOldExeAndReportsFailure(t *testing.T) {
@@ -257,4 +299,7 @@ func TestApplyScriptBacksUpOldExeAndReportsFailure(t *testing.T) {
 	require.Contains(t, text, ".aicc-old")
 	require.Contains(t, text, "$ResultPath")
 	require.Contains(t, text, "Set-Content")
+	require.Contains(t, text, "REPLACE_FAILED")
+	require.Contains(t, text, "RELAUNCH_FAILED")
+	require.Contains(t, text, "SCRIPT_FAILED")
 }

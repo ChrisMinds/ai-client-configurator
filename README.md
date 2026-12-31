@@ -1,6 +1,6 @@
 # AI 客户端配置器
 
-当前版本：V0.9.18
+当前版本：V0.9.19
 
 Windows 桌面工具（Go + Wails v2）：扫描本机已安装的 AI 编码客户端，把一个 OpenAI 兼容的第三方模型接口一键写入它们的配置。工具不绑定任何模型服务商，上游地址由使用者填写。
 
@@ -38,7 +38,8 @@ Claude Desktop 通过官方第三方推理模式接入：写入 `%LOCALAPPDATA%\
   - Gitee：`https://gitee.com/mintforge/ai-client-configurator/releases/download/latest/AI-Client-Configurator-latest-win64.zip`（exe 把 zip 文件名替换为 `AI-Client-Configurator-latest.exe`）
   - GitHub：`https://github.com/ChrisMinds/ai-client-configurator/releases/latest/download/AI-Client-Configurator-latest-win64.zip`（exe 同理）
 - 启动时静默检查一次，右上角「检查更新」可手动检查；发现新版本后弹层展示版本号与更新说明。
-- 自动更新流程：下载 `AI-Client-Configurator-V<版本>.exe` → 用发行版附件 `SHA256SUMS.txt` 校验 SHA-256 → 提示重启并自动替换 exe 后重新启动。
+- 自动更新流程：下载 `AI-Client-Configurator-V<版本>.exe` → 用发行版附件 `SHA256SUMS.txt` 校验 SHA-256 → 提示重启并自动替换 exe 后重新启动。更新包与 `apply-update.ps1` 保存在 `%LOCALAPPDATA%\ai-client-configurator\updates\`，同目录 `apply-update.log` 记录替换/重启过程；替换或重启失败时会在下次启动提示原因和更新包位置。
+- 更新脚本 `apply-update.ps1` 保持纯 ASCII 并以 UTF-8 BOM 写入（Windows PowerShell 5.1 会把无 BOM 脚本按系统 ANSI 代码页解析，中文会导致语法错误）。V0.9.16 及更早版本内置的旧脚本存在该问题，需手动运行一次下载的更新包或新版 exe 完成首次升级。
 - 如果 exe 所在目录没有写入权限、或发行版缺少 exe / 校验文件，会自动回退为打开 Gitee 发行版页面手动下载。
 - 发布新版本时，请把 `AI-Client-Configurator-V<版本>.exe` 和 `SHA256SUMS.txt` 一起上传到 Gitee 发行版附件；`SHA256SUMS.txt` 每行格式为 `<sha256>  <文件名>`。
 

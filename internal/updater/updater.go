@@ -500,38 +500,71 @@ func (c *Client) DownloadAndVerify(ctx context.Context, info Info, destDir strin
 	return final, nil
 }
 
+// applyScript must stay pure ASCII and be written with a UTF-8 BOM: Windows
+// PowerShell 5.1 parses BOM-less .ps1 files with the system ANSI code page,
+// where Chinese literals break the script at parse time.
 const applyScript = `param([int]$WaitPid, [string]$Source, [string]$Target, [string]$ResultPath)
-$deadline = (Get-Date).AddSeconds(60)
-while ((Get-Process -Id $WaitPid -ErrorAction SilentlyContinue) -and ((Get-Date) -lt $deadline)) {
-    Start-Sleep -Milliseconds 300
+$ErrorActionPreference = 'Stop'
+$logPath = [System.IO.Path]::Combine([System.IO.Path]::GetDirectoryName($ResultPath), 'apply-update.log')
+function Write-Log([string]$message) {
+    try { Add-Content -LiteralPath $logPath -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' ' + $message) -Encoding UTF8 } catch { }
 }
-$old = $Target + '.aicc-old'
-if (Test-Path -LiteralPath $Target) {
-    try { Copy-Item -LiteralPath $Target -Destination $old -Force -ErrorAction Stop } catch { }
+function Fail([string]$code, [string]$message) {
+    try { Set-Content -LiteralPath $ResultPath -Value ($code + '|' + $Source + '|' + $message) -Encoding UTF8 -ErrorAction Stop } catch { }
+    Write-Log ('fail ' + $code + ': ' + $message)
 }
-$done = $false
-$lastError = ''
-for ($i = 0; $i -lt 30 -and -not $done; $i++) {
-    try {
-        Copy-Item -LiteralPath $Source -Destination $Target -Force -ErrorAction Stop
-        $done = $true
-    } catch {
-        $lastError = $_.Exception.Message
-        Start-Sleep -Milliseconds 500
+try {
+    try { Set-Content -LiteralPath $logPath -Value '' -Encoding UTF8 -ErrorAction SilentlyContinue } catch { }
+    Write-Log ('start waitPid=' + $WaitPid + ' target=' + $Target + ' source=' + $Source)
+    $deadline = (Get-Date).AddSeconds(60)
+    while ((Get-Process -Id $WaitPid -ErrorAction SilentlyContinue) -and ((Get-Date) -lt $deadline)) {
+        Start-Sleep -Milliseconds 300
     }
-}
-if ($done) {
-    Remove-Item -LiteralPath $ResultPath -Force -ErrorAction SilentlyContinue
-    Start-Process -FilePath $Target | Out-Null
-    Remove-Item -LiteralPath $Source -Force -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
-} else {
-    if (-not (Test-Path -LiteralPath $Target) -and (Test-Path -LiteralPath $old)) {
-        try { Copy-Item -LiteralPath $old -Destination $Target -Force -ErrorAction SilentlyContinue } catch { }
+    Write-Log 'wait done'
+    $old = $Target + '.aicc-old'
+    if (Test-Path -LiteralPath $Target) {
+        try { Copy-Item -LiteralPath $Target -Destination $old -Force -ErrorAction Stop } catch { Write-Log ('backup failed: ' + $_.Exception.Message) }
     }
-    try {
-        Set-Content -LiteralPath $ResultPath -Value ('替换程序文件失败：' + $lastError) -Encoding UTF8 -ErrorAction Stop
-    } catch { }
+    $done = $false
+    $lastError = ''
+    for ($i = 0; $i -lt 30 -and -not $done; $i++) {
+        try {
+            Copy-Item -LiteralPath $Source -Destination $Target -Force -ErrorAction Stop
+            $done = $true
+        } catch {
+            $lastError = $_.Exception.Message
+            Start-Sleep -Milliseconds 500
+        }
+    }
+    if ($done) {
+        Write-Log 'copy ok'
+        Remove-Item -LiteralPath $ResultPath -Force -ErrorAction SilentlyContinue
+        $launched = $false
+        $launchError = ''
+        for ($i = 0; $i -lt 5 -and -not $launched; $i++) {
+            try {
+                Start-Process -FilePath $Target -WorkingDirectory ([System.IO.Path]::GetDirectoryName($Target)) | Out-Null
+                $launched = $true
+            } catch {
+                $launchError = $_.Exception.Message
+                Start-Sleep -Milliseconds 500
+            }
+        }
+        if ($launched) {
+            Write-Log 'relaunch ok'
+            Remove-Item -LiteralPath $Source -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
+        } else {
+            Fail 'RELAUNCH_FAILED' $launchError
+        }
+    } else {
+        if (-not (Test-Path -LiteralPath $Target) -and (Test-Path -LiteralPath $old)) {
+            try { Copy-Item -LiteralPath $old -Destination $Target -Force -ErrorAction SilentlyContinue } catch { }
+        }
+        Fail 'REPLACE_FAILED' $lastError
+    }
+} catch {
+    Fail 'SCRIPT_FAILED' $_.Exception.Message
 }
 `
 
@@ -551,6 +584,13 @@ func ApplyResultPath(dir string) string {
 	return filepath.Join(dir, "apply-result.txt")
 }
 
+// ApplyLogPath is the script diagnostic log written next to the helper script.
+func ApplyLogPath(dir string) string {
+	return filepath.Join(dir, "apply-update.log")
+}
+
+var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
+
 // TakeApplyFailure reads and removes the failure marker left by the last
 // self-update attempt. An empty string means there was no failure recorded.
 func TakeApplyFailure() string {
@@ -566,13 +606,46 @@ func takeApplyFailureFrom(dir string) string {
 	}
 	text := strings.TrimSpace(string(data))
 	text = strings.TrimPrefix(text, "\ufeff")
-	return strings.TrimSpace(text)
+	text = strings.TrimSpace(text)
+	return formatApplyFailure(text)
+}
+
+func formatApplyFailure(text string) string {
+	if text == "" {
+		return ""
+	}
+	parts := strings.SplitN(text, "|", 3)
+	if len(parts) < 3 {
+		return text
+	}
+	code := parts[0]
+	source := strings.TrimSpace(parts[1])
+	detail := strings.TrimSpace(parts[2])
+	var message string
+	switch code {
+	case "REPLACE_FAILED":
+		message = "替换程序文件失败：" + detail
+	case "RELAUNCH_FAILED":
+		message = "程序文件已更新，但未能自动重启：" + detail + "；请手动打开程序"
+	case "SCRIPT_FAILED":
+		message = "更新脚本执行失败：" + detail
+	default:
+		message = detail
+	}
+	if source != "" {
+		message += "；更新包位置：" + source
+	}
+	return message
 }
 
 // WriteApplyScript writes the helper PowerShell script that waits for the
-// current process to exit, replaces the executable and relaunches it.
+// current process to exit, replaces the executable and relaunches it. The
+// UTF-8 BOM keeps Windows PowerShell 5.1 from reading the file as ANSI.
 func WriteApplyScript(path string) error {
-	return os.WriteFile(path, []byte(applyScript), 0o600)
+	data := make([]byte, 0, len(utf8BOM)+len(applyScript))
+	data = append(data, utf8BOM...)
+	data = append(data, applyScript...)
+	return os.WriteFile(path, data, 0o600)
 }
 
 // LaunchApplyScript starts the helper hidden and detaches from it.

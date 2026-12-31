@@ -54,6 +54,7 @@
 - 自动更新源：Gitee Releases，仓库路径在 `internal/updater/config.go` 的 `RepoPath`（`owner/repo`）；接口 `GET https://gitee.com/api/v5/repos/<owner>/<repo>/releases/latest`，公开仓库匿名读取，无需也不应内嵌任何 Token。
 - 自动更新要求发行版同时附带 exe 与 `SHA256SUMS.txt`；缺少校验文件或程序目录不可写时回退到打开发行页手动下载。
 - 更新下载域名校验仅信任 `gitee.com` 及其子域名，且生产环境强制 HTTPS。
+- `internal/updater/updater.go` 的 `apply-update.ps1` 必须保持纯 ASCII 并以 UTF-8 BOM 写入：Windows PowerShell 5.1 会把无 BOM 的 `.ps1` 按系统 ANSI（中文系统 GBK）解析，中文字符串会导致语法错误、脚本静默退出而不替换也不写失败标记。脚本需用 try/catch 兜底，任何失败写入 `apply-result.txt`（`CODE|source|message`）并在 `apply-update.log` 记录过程；更新包保存在 `%LOCALAPPDATA%\ai-client-configurator\updates\`。
 
 ## Gitee Go 云构建
 - `.workflow/build.yml`：推送到 `main` 时运行测试并交叉编译 Windows exe，只产出制品不发布。

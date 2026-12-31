@@ -30,7 +30,7 @@ import (
 
 // Version is the application version shown in the UI, window title and
 // Windows file properties.
-const Version = "0.9.18"
+const Version = "0.9.19"
 
 // App is the object Wails binds to the frontend. Endpoint is the
 // user-supplied OpenAI-compatible gateway; the tool ships without a default.
@@ -116,12 +116,12 @@ func (a *App) InstallUpdate() (InstallUpdateResult, error) {
 		return InstallUpdateResult{}, err
 	}
 	go func() {
-		time.Sleep(800 * time.Millisecond)
+		time.Sleep(1500 * time.Millisecond)
 		if a.Ctx != nil {
 			wailsruntime.Quit(a.Ctx)
 		}
 	}()
-	return InstallUpdateResult{Started: true, Message: "更新包已校验，程序即将退出并重启完成更新"}, nil
+	return InstallUpdateResult{Started: true, Message: "更新包已校验并保存到 " + newExe + "，程序即将退出并重启完成更新"}, nil
 }
 
 var allowedDocHosts = map[string]bool{
