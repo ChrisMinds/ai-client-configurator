@@ -90,11 +90,26 @@ func ClientRunning(client Client) (bool, error) {
 		if override := pathOverride(client.ID); override != "" && strings.EqualFold(filepath.Ext(override), ".exe") {
 			exact := filepath.Clean(override)
 			return processRunningWhere(nameMatch, func(_, imagePath string) bool {
-				return strings.EqualFold(filepath.Clean(imagePath), exact)
+				return imagePath != "" && strings.EqualFold(filepath.Clean(imagePath), exact)
 			})
 		}
 		return processRunningWhere(nameMatch, func(_, imagePath string) bool {
 			return !isClaudeDesktopImagePath(imagePath)
+		})
+	case "qoder", "qoder-cn":
+		stems := processStems(client.ExeNames)
+		nameMatch := func(exeName string) bool { return processNameMatches(exeName, stems) }
+		if override := pathOverride(client.ID); override != "" && strings.EqualFold(filepath.Ext(override), ".exe") {
+			exact := filepath.Clean(override)
+			return processRunningWhere(nameMatch, func(_, imagePath string) bool {
+				return imagePath != "" && strings.EqualFold(filepath.Clean(imagePath), exact) && !isForeignExecutable(client, imagePath)
+			})
+		}
+		return processRunningWhere(nameMatch, func(_, imagePath string) bool {
+			if imagePath != "" && isForeignExecutable(client, imagePath) {
+				return false
+			}
+			return true
 		})
 	default:
 		return ProcessRunning(client.ExeNames...)
@@ -198,6 +213,9 @@ func processImageMatchesClient(clientID, exeName, imagePath string, stems []stri
 		return false
 	}
 	if clientID == "claude-code" && isClaudeDesktopImagePath(imagePath) {
+		return false
+	}
+	if (clientID == "qoder" || clientID == "qoder-cn") && isQoderIDEExecutablePath(imagePath) {
 		return false
 	}
 	return true

@@ -19,6 +19,7 @@ import (
 	"ai-client-configurator/internal/continueconf"
 	"ai-client-configurator/internal/filetx"
 	"ai-client-configurator/internal/pageauto"
+	"ai-client-configurator/internal/qoderconf"
 	"ai-client-configurator/internal/settings"
 	"ai-client-configurator/internal/updater"
 	"ai-client-configurator/internal/upstream"
@@ -29,7 +30,7 @@ import (
 
 // Version is the application version shown in the UI, window title and
 // Windows file properties.
-const Version = "0.9.17"
+const Version = "0.9.18"
 
 // App is the object Wails binds to the frontend. Endpoint is the
 // user-supplied OpenAI-compatible gateway; the tool ships without a default.
@@ -418,6 +419,8 @@ func clientConfigPath(client clients.Client) (string, error) {
 		return aiderconf.ConfigPathFromDir(dir), nil
 	case "continue":
 		return continueconf.ConfigPathFromDir(dir), nil
+	case "qoder", "qoder-cn":
+		return qoderconf.ConfigPathFromDir(dir), nil
 	}
 	return "", errors.New("该客户端不支持自动配置")
 }
@@ -689,6 +692,22 @@ func (a *App) configureOne(req ConfigureRequest, cache allowedModelsCache) Confi
 		base.Action = applied.Action
 		base.Backup = applied.Backup
 		base.Reason = fmt.Sprintf("%s（%s）；在 IDE 中重新加载 Continue 生效", modelWriteSummary(applied.Added, applied.Updated), strings.Join(models, "、"))
+	case "qoder", "qoder-cn":
+		specs := make([]adapter.Spec, 0, len(models))
+		for _, modelID := range models {
+			sp := spec
+			sp.ModelID = modelID
+			specs = append(specs, sp)
+		}
+		applied, err := qoderconf.ApplyMany(detection.ConfigDir, specs, 3)
+		if err != nil {
+			base.Status = "failed"
+			base.Reason = err.Error()
+			return base
+		}
+		base.Action = applied.Action
+		base.Backup = applied.Backup
+		base.Reason = fmt.Sprintf("%s（%s）；客户端无需关闭，约 1 分钟内模型列表自动刷新，若未看到请重启 %s 后在 Custom 中选择（需已登录账号）", modelWriteSummary(applied.Added, applied.Updated), strings.Join(models, "、"), client.DisplayName)
 	default:
 		base.Status = "skipped"
 		base.Reason = "该客户端暂不支持自动写入"

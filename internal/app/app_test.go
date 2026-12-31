@@ -282,6 +282,55 @@ func TestAllowedExternalHost(t *testing.T) {
 	require.False(t, allowedExternalHost("docs.qoder.com.evil.com"))
 }
 
+func TestConfigureQoderWritesCustomProvider(t *testing.T) {
+	home, _ := isolateAppConfig(t)
+	qoderDir := filepath.Join(home, ".qoder")
+	require.NoError(t, os.MkdirAll(qoderDir, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(qoderDir, "settings.json"), []byte(`{"mcpServers":{"demo":{"command":"demo.exe"}}}`), 0600))
+	server := mockModelsServer(t, "model-a", "model-b")
+	clients.SetPathOverrides(map[string]string{
+		"qoder":    fakeExecutable(t, "Qoder.exe"),
+		"qoder-cn": fakeExecutable(t, "Qoder CN.exe"),
+	})
+	t.Cleanup(func() { clients.SetPathOverrides(nil) })
+
+	a := &App{}
+	resp := a.Configure([]ConfigureRequest{
+		{ClientID: "qoder", ModelIDs: []string{"model-a", "model-b"}, APIKey: "sk-test", BaseURL: server.URL + "/v1"},
+		{ClientID: "qoder-cn", ModelIDs: []string{"model-a"}, APIKey: "sk-test2", BaseURL: server.URL + "/v1"},
+	})
+	require.Len(t, resp.Results, 2)
+	for _, result := range resp.Results {
+		require.Equal(t, "configured", result.Status, result.ClientID+": "+result.Reason)
+		require.NotContains(t, result.Reason, "sk-test")
+		require.NotContains(t, result.Reason, "sk-test2")
+	}
+	require.Contains(t, resp.Results[0].Reason, "已写入 2 个模型")
+	require.Contains(t, resp.Results[0].Reason, "重启 Qoder")
+
+	data, err := os.ReadFile(filepath.Join(qoderDir, "settings.json"))
+	require.NoError(t, err)
+	var cfg map[string]any
+	require.NoError(t, json.Unmarshal(data, &cfg))
+	require.Contains(t, cfg, "mcpServers")
+	providers := cfg["providers"].(map[string]any)
+	require.Len(t, providers, 1)
+	for key, raw := range providers {
+		require.Regexp(t, `^qoder-custom-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`, key)
+		entry := raw.(map[string]any)
+		require.Equal(t, server.URL+"/v1", entry["baseUrl"])
+		require.Equal(t, "sk-test", entry["apiKey"])
+		require.Equal(t, "openai-compatible", entry["type"])
+		require.Equal(t, "model-a", entry["model"])
+		require.Len(t, entry["models"].([]any), 2)
+	}
+
+	cnData, err := os.ReadFile(filepath.Join(home, ".qoder-cn", "settings.json"))
+	require.NoError(t, err)
+	require.Contains(t, string(cnData), `"qoder-custom-`)
+	require.Contains(t, string(cnData), "sk-test2")
+}
+
 func TestConfigureCachesModelListPerKeyBatch(t *testing.T) {
 	home, _ := isolateAppConfig(t)
 	require.NoError(t, os.MkdirAll(filepath.Join(home, ".continue"), 0700))

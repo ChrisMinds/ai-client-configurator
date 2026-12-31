@@ -1,6 +1,6 @@
 # AI 客户端配置器
 
-当前版本：V0.9.17
+当前版本：V0.9.18
 
 Windows 桌面工具（Go + Wails v2）：扫描本机已安装的 AI 编码客户端，把一个 OpenAI 兼容的第三方模型接口一键写入它们的配置。工具不绑定任何模型服务商，上游地址由使用者填写。
 
@@ -14,19 +14,20 @@ Windows 桌面工具（Go + Wails v2）：扫描本机已安装的 AI 编码客�
 | Claude Desktop | A 自动 | 20.3155.2 | `%LOCALAPPDATA%\Claude-3p\configLibrary\`（第三方推理 gateway + inferenceModels） |
 | Aider | A 自动 | 0.86.2 | `~/.aider.conf.yml`（`openai/` 前缀三键） |
 | Continue | A 自动 | 1.5.47 | `~/.continue/config.yaml`（roles=[chat,edit,apply]；支持 CLI `cn` 与 IDE 扩展） |
-| Qoder CLI | B 辅助 | 未记录 | 引导走官方 `/model` 的 Custom 向导（支持自定义 API URL） |
+| Qoder | A 自动 | 0.6.8 / 0.6.13 / 1.2.7（CLI） | `~/.qoder/settings.json` 的 `providers`（`qoder-custom-*` 自定义提供商，桌面端与 Qoder CLI 共用；运行中可直接写入，约 1 分钟内生效，需登录账号） |
+| Qoder CN | A 自动 | 0.6.13 | `~/.qoder-cn/settings.json` 的 `providers`（`qoder-custom-*` 自定义提供商；运行中可直接写入，约 1 分钟内生效，需登录账号） |
 | Trae IDE | B 辅助（页面自动化） | 3.6.38 / 3.4.46 | 仅对配方登记版本：关闭 Trae 后由工具带调试端口启动，在「设置 → 模型」自动添加/更新自定义模型；未登记版本回退手动引导 |
 
 「已验证版本」是适配器做过真机验收的全部版本，定义在 `internal/clients/registry.go` 的 `VerifiedVersions`（当前最新适配版本另存于 `VerifiedVersion`）。检测到的客户端版本只要匹配列表中任意一个版本就视为已验证，不显示提示；适配新版本时把新版本追加到列表并保留所有已适配老版本。不在列表中的版本仅显示黄色「版本未验证」徽标（悬停可看当前版本与全部已验证版本）并在检测原因中说明，但不阻断 A 级文件适配器写入。适配完成后更新 `VerifiedVersions`、`VerifiedVersion` 与上表即可。
 
-说明：Qoder 桌面端（Qoder IDE）不支持自定义第三方模型，已从支持列表移除；Trae SOLO 已更名 TraeWork 并合并入全新的 TRAE（即 Trae IDE 条目），不再单独列出。Qoder CLI 实测 1.2.7，BYOK 需登录后走 `/model` 的 Custom 向导，保留 B 级文字引导。Trae IDE 实测 3.6.38（国际版）与 3.4.46（CN），对这两个版本开放 B 级页面自动化：工具带 `--remote-debugging-port` 启动 Trae，通过 CDP 在「设置 → 模型」添加或更新自定义模型「AI 客户端配置器 · 模型 ID」并完成连通性测试，完成后自动关闭 Trae；未登记版本自动回退到手动配置引导。定制的模型条目保存在 Trae 账号服务端，不写入本地配置文件。
+说明：Qoder 与 Qoder CN 桌面端 0.6.x 支持自定义 BYOK 提供商，配置保存在各自配置目录的 `settings.json` 中 `providers` 字段下的 `qoder-custom-<UUID>` 条目（`type=openai-compatible`、`protocol=openai`、`authType=bearer`，含 `baseUrl`、`apiKey`、默认模型 `model` 与 `models` 能力列表）。工具按接口地址维护一个固定 ID 的条目（保留 `mcpServers`、`enabledPlugins` 及其它提供商），客户端运行中可直接写入，无需关闭：实测 0.6.13 国际版与 CN 版在运行中写入后约 1 分钟内模型列表自动刷新（模型策略计数 +1，配置文件未被覆写），在模型列表的 Custom 中选择即可，若仍未看到请重启 Qoder / Qoder CN 再查看；自定义模型需已登录 Qoder 账号才会显示。Qoder 条目与 Qoder CLI 1.2.7 共用 `~/.qoder/settings.json`，因此同时覆盖桌面端与 CLI；Qoder IDE（VS Code 内核）不支持自定义第三方模型，不在支持列表。Trae SOLO 已更名 TraeWork 并合并入全新的 TRAE（即 Trae IDE 条目），不再单独列出。Trae IDE 实测 3.6.38（国际版）与 3.4.46（CN），对这两个版本开放 B 级页面自动化：工具带 `--remote-debugging-port` 启动 Trae，通过 CDP 在「设置 → 模型」添加或更新自定义模型「AI 客户端配置器 · 模型 ID」并完成连通性测试，完成后自动关闭 Trae；未登记版本自动回退到手动配置引导。定制的模型条目保存在 Trae 账号服务端，不写入本地配置文件。
 
 Claude Desktop 通过官方第三方推理模式接入：写入 `%LOCALAPPDATA%\Claude-3p\configLibrary\` 的本地配置（`inferenceProvider=gateway`、裸 origin 网关地址、`x-api-key` 静态 Key 与所选模型列表 `inferenceModels`，首个（首选）模型作为默认模型），写入前需关闭 Claude，重启后生效；应用首次以第三方模式启动时会把 Key 用 Windows DPAPI 加密保存。之后可在登录或账号入口切回 claude.ai 官方模式。若已有其他推理提供方或其他网关地址的配置则不覆盖。
 
 ## 使用方式
 
 1. 填写接口地址（Base URL，`https://host` 或 `https://host/v1` 均可，工具会归一化；该地址会记住，下次启动自动填入）。
-2. 输入密钥（API Key），验证并拉取可用模型；点击「选择模型」：单模型客户端（Codex CLI、Claude Code、Aider、Trae IDE 页面自动化）为单选，直接选择要写入的模型；多模型客户端（WorkBuddy、Continue、Claude Desktop）勾选要写入的模型，并为其中一个点击「设为首选」，标记为「首选」的模型排在写入列表首位（Claude Desktop 会把它作为默认模型；WorkBuddy/Continue 写入全部模型并把首选排在首位，若客户端未自动选中请在客户端内选择一次）。模型列表在工具栏可按「名称升序 / 名称降序 / 按系列分组」排序并记住偏好，排序结果不受上游返回顺序影响。WorkBuddy 还可用「按推荐设置能力」一键填好能力，或点单个模型的「高级」微调。
+2. 输入密钥（API Key），验证并拉取可用模型；点击「选择模型」：单模型客户端（Codex CLI、Claude Code、Aider、Trae IDE 页面自动化）为单选，直接选择要写入的模型；多模型客户端（WorkBuddy、Continue、Claude Desktop、Qoder、Qoder CN）勾选要写入的模型，并为其中一个点击「设为首选」，标记为「首选」的模型排在写入列表首位（Claude Desktop 会把它作为默认模型；WorkBuddy/Continue/Qoder/Qoder CN 写入全部模型并把首选排在首位，若客户端未自动选中请在客户端内选择一次）。模型列表在工具栏可按「名称升序 / 名称降序 / 按系列分组」排序并记住偏好，排序结果不受上游返回顺序影响。WorkBuddy 还可用「按推荐设置能力」一键填好能力，或点单个模型的「高级」微调。
 3. 勾选客户端，开始配置。
 
 ## 自动更新

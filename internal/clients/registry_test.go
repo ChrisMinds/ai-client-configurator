@@ -18,8 +18,8 @@ func testEndpoint(t *testing.T) adapter.Endpoint {
 	return ep
 }
 
-func TestRegistryHasEightClients(t *testing.T) {
-	require.Len(t, Registry(), 8)
+func TestRegistryHasNineClients(t *testing.T) {
+	require.Len(t, Registry(), 9)
 }
 
 func TestDetectMissingClientIsNotInstalled(t *testing.T) {
@@ -361,6 +361,95 @@ func TestClaudeCodeIgnoresClaudeDesktopImagePath(t *testing.T) {
 	require.True(t, isForeignExecutable(Client{ID: "claude-code"}, msix))
 	require.False(t, isForeignExecutable(Client{ID: "claude-code"}, cli))
 	require.False(t, isForeignExecutable(Client{ID: "workbuddy"}, msix))
+}
+
+func TestQoderRegistryEntries(t *testing.T) {
+	byID := map[string]Client{}
+	for _, c := range Registry() {
+		byID[c.ID] = c
+	}
+	qoder, ok := byID["qoder"]
+	require.True(t, ok)
+	require.Equal(t, "Qoder", qoder.DisplayName)
+	require.Equal(t, "0.6.13", qoder.VerifiedVersion)
+	require.ElementsMatch(t, []string{"0.6.8", "0.6.13", "1.2.7"}, qoder.AllVerifiedVersions())
+	require.Equal(t, SupportAutomatic, qoder.Support)
+	require.Equal(t, "file", qoder.ConfigMode)
+	require.False(t, qoder.RequiresClose)
+	require.True(t, qoder.SupportsBackup)
+	require.Equal(t, []string{`%USERPROFILE%\.qoder`}, qoder.ConfigDirs)
+
+	cn, ok := byID["qoder-cn"]
+	require.True(t, ok)
+	require.Equal(t, "Qoder CN", cn.DisplayName)
+	require.Equal(t, "0.6.13", cn.VerifiedVersion)
+	require.Equal(t, SupportAutomatic, cn.Support)
+	require.Equal(t, "file", cn.ConfigMode)
+	require.False(t, cn.RequiresClose)
+	require.True(t, cn.SupportsBackup)
+	require.Equal(t, []string{`%USERPROFILE%\.qoder-cn`}, cn.ConfigDirs)
+
+	_, hasOldCLI := byID["qoder-cli"]
+	require.False(t, hasOldCLI)
+}
+
+func TestQoderCandidatePathsAndVersion(t *testing.T) {
+	localAppData := t.TempDir()
+	home := t.TempDir()
+	t.Setenv("LOCALAPPDATA", localAppData)
+	t.Setenv("USERPROFILE", home)
+
+	stateDir := filepath.Join(localAppData, "Qoder", "Qoder Launcher")
+	require.NoError(t, os.MkdirAll(stateDir, 0700))
+	installDir := filepath.Join(localAppData, "Programs", "Qoder")
+	activeExe := filepath.Join(installDir, ".qoder-versions", "0.6.8", "Qoder.exe")
+	require.NoError(t, os.MkdirAll(filepath.Dir(activeExe), 0700))
+	require.NoError(t, os.WriteFile(activeExe, []byte("MZ"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(stateDir, "state.ini"), []byte("[launcher]\ninstallDir="+installDir+"\nappExecutable=.qoder-versions\\0.6.8\\Qoder.exe\n"), 0600))
+
+	newerExe := filepath.Join(installDir, ".qoder-versions", "0.6.13", "Qoder.exe")
+	manifestDir := filepath.Join(filepath.Dir(newerExe), "resources")
+	require.NoError(t, os.MkdirAll(manifestDir, 0700))
+	require.NoError(t, os.WriteFile(newerExe, []byte("MZ"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(manifestDir, "build-manifest.json"), []byte(`{"productVersion":"0.6.13"}`), 0600))
+
+	cliExe := filepath.Join(home, ".qoder", "bin", "qodercli", "qodercli.exe")
+	require.NoError(t, os.MkdirAll(filepath.Dir(cliExe), 0700))
+	require.NoError(t, os.WriteFile(cliExe, []byte("MZ"), 0600))
+
+	var qoder Client
+	for _, c := range Registry() {
+		if c.ID == "qoder" {
+			qoder = c
+		}
+	}
+	// The launcher state pins the active version; retained older version
+	// folders and the CLI binary are not offered as separate installs.
+	paths := CandidatePaths(qoder)
+	require.Equal(t, []string{activeExe}, paths)
+
+	// Without launcher state the highest versioned folder is used.
+	require.NoError(t, os.Remove(filepath.Join(stateDir, "state.ini")))
+	paths = CandidatePaths(qoder)
+	require.Equal(t, []string{newerExe}, paths)
+
+	require.Equal(t, "0.6.13", qoderExecutableVersion(newerExe))
+	require.Equal(t, "0.6.8", qoderVersionFromPath(activeExe))
+
+	// A CLI-only install is detected through the shared config directory.
+	require.NoError(t, os.RemoveAll(installDir))
+	paths = CandidatePaths(qoder)
+	require.Equal(t, []string{cliExe}, paths)
+}
+
+func TestQoderIgnoresQoderIDEExecutable(t *testing.T) {
+	ide := `C:\Program Files\Qoder IDE\Qoder IDE.exe`
+	oldIDE := `C:\Program Files\Qoder\Qoder.exe`
+	desktop := `C:\Users\someone\AppData\Local\Programs\Qoder\.qoder-versions\0.6.13\Qoder.exe`
+	require.True(t, isForeignExecutable(Client{ID: "qoder"}, ide))
+	require.True(t, isForeignExecutable(Client{ID: "qoder"}, oldIDE))
+	require.False(t, isForeignExecutable(Client{ID: "qoder"}, desktop))
+	require.False(t, isForeignExecutable(Client{ID: "qoder-cn"}, `C:\Users\someone\AppData\Local\Programs\Qoder CN\.qoder-versions\0.6.13\Qoder CN.exe`))
 }
 
 func TestFindAllExecutablePathsReportsMultipleInstalls(t *testing.T) {

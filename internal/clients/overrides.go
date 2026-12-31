@@ -49,6 +49,9 @@ func ValidateExecutable(client Client, path string) error {
 	if st.IsDir() {
 		return fmt.Errorf("请选择 %s 的可执行文件，而不是目录", client.DisplayName)
 	}
+	if isForeignExecutable(client, path) {
+		return fmt.Errorf("所选文件属于其它产品，不是 %s 的可执行文件", client.DisplayName)
+	}
 	base := filepath.Base(path)
 	for _, name := range client.ExeNames {
 		if strings.EqualFold(base, name) {

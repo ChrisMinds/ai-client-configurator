@@ -30,6 +30,15 @@
 - 仅桌面版走官方第三方推理模式时生效；写入前必须关闭 Claude（进程按 `WindowsApps\Claude_*\app\Claude.exe` 路径识别，与 Claude Code CLI 的 `claude.exe` 区分），写入后重启应用加载配置；应用在 3P 模式下会用 Windows DPAPI 加密保存明文 Key，并因 `inferenceModels` 为完整模型 ID 跳过网关模型发现。已有其他推理提供方或其他网关地址时不覆盖。
 - 桌面版是 MSIX 安装（`WindowsApps` 版本目录 + 执行别名），版本优先读包内 `Claude.exe` 文件版本，其次包目录版本号，最后回退 `Claude-Data\claude_*\config.json` 的 `updaterLastSeenVersion`。
 
+## Qoder / Qoder CN（桌面端 BYOK）
+
+- A 级自动适配，已验证版本：Qoder 桌面端 `0.6.8` / `0.6.13`（另兼容共用配置的 Qoder CLI `1.2.7`），Qoder CN 桌面端 `0.6.13`。配置目录 `%USERPROFILE%\.qoder` 与 `%USERPROFILE%\.qoder-cn`，适配器在 `internal/qoderconf`。
+- 写入各自配置目录 `settings.json` 的 `providers.<qoder-custom-UUID>`：`baseUrl`（`/v1` 根）、`apiKey`、`type=openai-compatible`、`protocol=openai`、`authType=bearer`、`model`（首选模型）、`models[]`（`model`/`displayName`/`contextWindow`/`maxOutputTokens`/`capabilities`）。provider ID 由接口地址确定性派生（sha256 后置 v4 UUID 位），重复配置原地更新，不改动 `mcpServers`、`enabledPlugins` 与其它提供商。
+- 要求客户端先登录 Qoder 账号（未登录不显示自定义模型）。客户端运行中可直接写入（`RequiresClose` 为 false）：实测 0.6.13 国际版与 CN 版在运行中写入后约 1 分钟内模型列表自动刷新（模型策略计数 +1，配置文件未被覆写；应用端自身写入走文件锁并在变更前重读 `settings.json`）；写入后在模型列表的 Custom 中选择，若约 1 分钟后仍未看到需提醒用户重启 Qoder / Qoder CN；全局当前模型选择没有稳定契约，不自动切换。
+- 桌面端安装目录为 `%LOCALAPPDATA%\Programs\Qoder( CN)\.qoder-versions\<版本>\`，生效版本读取 `%LOCALAPPDATA%\Qoder( CN)\Qoder( CN) Launcher\state.ini`；版本号优先读 exe 同级 `resources/build-manifest.json` 的 `productVersion`。Qoder 条目在未发现桌面端时回退识别 `~/.qoder/bin/qodercli/qodercli.exe`。
+- Qoder IDE（`C:\Program Files\Qoder IDE` / `C:\Program Files\Qoder`，VS Code 内核）不支持自定义第三方模型，检测时明确排除（路径判断见 `isQoderIDEExecutablePath`）。
+- 适配新版本后按 `VerifiedVersions` 追加；若 Qoder 调整 `providers` 结构或新增必填字段，需要重新核对 0.6.13 安装包 `app.asar` 中的 provider 保存逻辑与界面验证。
+
 ## 页面自动化（Trae IDE）
 
 - Trae IDE 使用 CDP 页面自动化（B 辅助级，非 A 级文件适配）：`internal/pageauto` 启动客户端时附带 `--remote-debugging-port`，按配方在「设置 → 模型」添加或更新自定义模型「AI 客户端配置器 · 模型 ID」，等待连通性测试通过后关闭客户端；客户端运行中会跳过并提示先关闭。

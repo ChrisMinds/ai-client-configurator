@@ -14,6 +14,7 @@ import (
 	"ai-client-configurator/internal/codexconf"
 	"ai-client-configurator/internal/continueconf"
 	"ai-client-configurator/internal/jsonx"
+	"ai-client-configurator/internal/qoderconf"
 )
 
 type SupportLevel string
@@ -205,24 +206,38 @@ func Registry() []Client {
 			Reason:            "写入 ~/.continue/config.yaml 并加 roles=[chat,edit,apply]；支持 Continue CLI (cn) 或 IDE 扩展，重新加载 Continue 生效",
 		},
 		{
-			ID:            "qoder-cli",
-			DisplayName:   "Qoder CLI",
-			Edition:       "cli",
-			ExeNames:      []string{"qodercli.exe", "qoder-cli.exe"},
-			RegistryNames: []string{"Qoder CLI"},
-			ConfigDirs:    []string{`%USERPROFILE%\.qoder`},
-			Support:       SupportAssisted,
-			ConfigMode:    "official-wizard",
-			ManualDoc:     "https://docs.qoder.com/cli/custom-models",
-			Guide: []string{
-				"在终端运行 qoder 启动 Qoder CLI；首次使用需按提示登录 Qoder 账号（或执行 qodercli login）。",
-				"在交互界面输入 /model，切换到 Custom 标签，选择 [+] Add custom model...。",
-				"按向导选择 Provider 和模型类型；接入本工具的网关时选择 Custom API URL - Chat Completions / Responses。",
-				"API URL 填 {base_url}，API Key 粘贴你的 Key，模型填 {model_id}，显示名称可自定义。",
-				"确认后 CLI 会校验连通性并自动保存；之后在 /model 的 Custom 标签选择该模型即可使用。",
-			},
-			GuideNote: "Qoder CLI 的 BYOK 需要登录个人账号；官方不建议手工修改 settings.json，本工具不会写入其配置文件。",
-			Reason:    "实测 v1.2.7：官方 BYOK 需登录后通过 /model 的 Custom 向导添加（支持自定义 API URL），不手工写 settings.json",
+			ID:                "qoder",
+			DisplayName:       "Qoder",
+			Edition:           "desktop",
+			VerifiedVersion:   "0.6.13",
+			VerifiedVersions:  []string{"0.6.8", "0.6.13", "1.2.7"},
+			ExeNames:          []string{"Qoder.exe", "qodercli.exe"},
+			ConfigDirs:        []string{`%USERPROFILE%\.qoder`},
+			Support:           SupportAutomatic,
+			ConfigMode:        "file",
+			AutoAddModel:      true,
+			AutoSelectDefault: false,
+			RequiresClose:     false,
+			SupportsBackup:    true,
+			ManualDoc:         "https://docs.qoder.com/cli/custom-models",
+			Reason:            "写入 ~/.qoder/settings.json 的 providers（qoder-custom-* 自定义提供商，桌面端与 Qoder CLI 共用）；运行中可直接写入，约 1 分钟内模型列表刷新，若未看到请重启 Qoder；需登录 Qoder 账号",
+		},
+		{
+			ID:                "qoder-cn",
+			DisplayName:       "Qoder CN",
+			Edition:           "desktop",
+			VerifiedVersion:   "0.6.13",
+			VerifiedVersions:  []string{"0.6.13"},
+			ExeNames:          []string{"Qoder CN.exe"},
+			ConfigDirs:        []string{`%USERPROFILE%\.qoder-cn`},
+			Support:           SupportAutomatic,
+			ConfigMode:        "file",
+			AutoAddModel:      true,
+			AutoSelectDefault: false,
+			RequiresClose:     false,
+			SupportsBackup:    true,
+			ManualDoc:         "https://docs.qoder.com/cli/custom-models",
+			Reason:            "写入 ~/.qoder-cn/settings.json 的 providers（qoder-custom-* 自定义提供商）；运行中可直接写入，约 1 分钟内模型列表刷新，若未看到请重启 Qoder CN；需登录 Qoder CN 账号",
 		},
 		{
 			ID:            "trae-ide",
@@ -266,10 +281,27 @@ func expandAll(paths []string) []string {
 
 // isForeignExecutable filters same-named binaries that belong to another
 // product. Claude Code's claude.exe must not resolve to the Claude Desktop
-// MSIX package; Windows path matching is case-insensitive so Claude.exe there
-// would otherwise match claude.exe.
+// MSIX package; Qoder's Qoder.exe must not resolve to the Qoder IDE (VS Code
+// fork) install under Program Files. Windows path matching is
+// case-insensitive.
 func isForeignExecutable(client Client, path string) bool {
-	return client.ID == "claude-code" && isClaudeDesktopImagePath(path)
+	if client.ID == "claude-code" && isClaudeDesktopImagePath(path) {
+		return true
+	}
+	if (client.ID == "qoder" || client.ID == "qoder-cn") && isQoderIDEExecutablePath(path) {
+		return true
+	}
+	return false
+}
+
+func isQoderIDEExecutablePath(path string) bool {
+	normalized := strings.ToLower(filepath.ToSlash(strings.TrimSpace(path)))
+	for _, prefix := range []string{"/program files/qoder/", "/program files/qoder ide/", "/program files (x86)/qoder/", "/program files (x86)/qoder ide/"} {
+		if strings.Contains(normalized, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func findAllExecutablePaths(client Client) []string {
@@ -310,8 +342,10 @@ func findAllExecutablePaths(client Client) []string {
 	// is searched too: GUI apps launched before a PATH change keep the stale
 	// environment and would otherwise miss newly installed CLIs.
 	// Claude Desktop is an MSIX app; its shared claude.exe name must never be
-	// looked up on PATH (that is the Claude Code CLI).
-	if client.ID != "claude-desktop" {
+	// looked up on PATH (that is the Claude Code CLI). Qoder desktop and its
+	// shared-config CLI are resolved by candidatePathsForQoder instead, so a
+	// second PATH hit does not show up as a separate install.
+	if client.ID != "claude-desktop" && client.ID != "qoder" && client.ID != "qoder-cn" {
 		dirs := pathSearchDirs()
 		for _, name := range client.ExeNames {
 			stem := strings.TrimSuffix(name, filepath.Ext(name))
@@ -427,6 +461,9 @@ func inspectConfig(client Client, configDir string, endpoint adapter.Endpoint) (
 		return res.Status, res.Reason
 	case "continue":
 		res := continueconf.Inspect(continueconf.ConfigPathFromDir(configDir), endpoint)
+		return res.Status, res.Reason
+	case "qoder", "qoder-cn":
+		res := qoderconf.Inspect(qoderconf.ConfigPathFromDir(configDir), endpoint)
 		return res.Status, res.Reason
 	}
 	return StatusNoConfig, ""

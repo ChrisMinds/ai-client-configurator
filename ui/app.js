@@ -3,7 +3,7 @@
 const App = (window.go && (window.go.app?.App || window.go.main?.App)) || null;
 // Clients whose config contract holds a list of models; every other writable
 // client saves only the preferred (first selected) model.
-const MULTI_MODEL_CLIENTS = new Set(['workbuddy', 'continue', 'claude-desktop']);
+const MULTI_MODEL_CLIENTS = new Set(['workbuddy', 'continue', 'claude-desktop', 'qoder', 'qoder-cn']);
 let clients = [];
 let selected = new Set();
 let keyMode = 'shared';
@@ -751,9 +751,9 @@ function autoCapable(item) {
 
 function multiModelHint(ids) {
   const hasClaude = ids.includes('claude-desktop');
-  const hasOrderOnly = ids.some((id) => id === 'workbuddy' || id === 'continue');
+  const hasOrderOnly = ids.some((id) => id === 'workbuddy' || id === 'continue' || id === 'qoder' || id === 'qoder-cn');
   if (hasClaude && hasOrderOnly) {
-    return '全部写入；Claude Desktop 以首选作为默认模型，WorkBuddy/Continue 把首选排在列表首位';
+    return '全部写入；Claude Desktop 以首选作为默认模型，其余客户端把首选排在列表首位';
   }
   if (hasClaude) return '全部写入；首选模型会作为 Claude Desktop 的默认模型';
   return '全部写入；首选排在列表首位（若客户端未自动选中，请在客户端内选择一次）';

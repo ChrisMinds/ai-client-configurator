@@ -204,8 +204,8 @@ func probeClientVersion(client Client, exe string) string {
 	if version := registryVersionForExe(client, exe); version != "" {
 		return version
 	}
-	if client.ID == "qoder-cli" {
-		if version := probeCommandVersion(exe); version != "" {
+	if client.ID == "qoder" || client.ID == "qoder-cn" {
+		if version := qoderExecutableVersion(exe); version != "" {
 			return version
 		}
 	}
@@ -226,6 +226,9 @@ func probeClientVersion(client Client, exe string) string {
 func CandidatePaths(client Client) []string {
 	if client.ID == "claude-desktop" {
 		return candidatePathsForClaudeDesktop()
+	}
+	if client.ID == "qoder" || client.ID == "qoder-cn" {
+		return candidatePathsForQoder(client)
 	}
 	var dirs []string
 	dirs = append(dirs,
@@ -287,6 +290,132 @@ func candidatePathsForClaudeDesktop() []string {
 		out = append(out, matches...)
 	}
 	return out
+}
+
+// candidatePathsForQoder follows the launcher's active version directory and
+// the retained .qoder-versions layout. Qoder also ships a standalone CLI
+// (qodercli.exe under ~/.qoder/bin) that shares the same settings.json, so it
+// is accepted as an executable for the same entry. The Qoder IDE under
+// Program Files is a different product and is never returned here.
+func candidatePathsForQoder(client Client) []string {
+	localAppData := os.Getenv("LOCALAPPDATA")
+	if localAppData == "" {
+		return nil
+	}
+	var installDir, launcherState, exeName string
+	switch client.ID {
+	case "qoder":
+		installDir = filepath.Join(localAppData, "Programs", "Qoder")
+		launcherState = filepath.Join(localAppData, "Qoder", "Qoder Launcher", "state.ini")
+		exeName = "Qoder.exe"
+	case "qoder-cn":
+		installDir = filepath.Join(localAppData, "Programs", "Qoder CN")
+		launcherState = filepath.Join(localAppData, "Qoder CN", "Qoder CN Launcher", "state.ini")
+		exeName = "Qoder CN.exe"
+	}
+	var out []string
+	if active := qoderLauncherExecutable(launcherState); active != "" && qoderFileExists(active) {
+		out = append(out, active)
+	}
+	if len(out) == 0 {
+		// Older retained .qoder-versions directories are update leftovers, not
+		// separate installs; only the highest version folder is offered when
+		// the launcher state is unavailable.
+		matches, _ := filepath.Glob(filepath.Join(installDir, ".qoder-versions", "*", exeName))
+		sort.Slice(matches, func(i, j int) bool {
+			return compareVersionLoose(qoderVersionFromPath(matches[i]), qoderVersionFromPath(matches[j])) > 0
+		})
+		for _, match := range matches {
+			if qoderFileExists(match) {
+				out = append(out, match)
+				break
+			}
+		}
+		if len(out) == 0 {
+			root := filepath.Join(installDir, exeName)
+			if qoderFileExists(root) {
+				out = append(out, root)
+			}
+		}
+	}
+	if len(out) == 0 && client.ID == "qoder" {
+		if home := os.Getenv("USERPROFILE"); home != "" {
+			cli := filepath.Join(home, ".qoder", "bin", "qodercli", "qodercli.exe")
+			if qoderFileExists(cli) {
+				out = append(out, cli)
+			}
+		}
+	}
+	return out
+}
+
+func qoderFileExists(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && !st.IsDir()
+}
+
+// qoderLauncherExecutable reads the active app executable recorded in the
+// Qoder launcher's state.ini ([launcher] section, key=value lines).
+func qoderLauncherExecutable(statePath string) string {
+	data, err := os.ReadFile(statePath)
+	if err != nil {
+		return ""
+	}
+	var installDir, appExe string
+	for _, line := range strings.Split(string(data), "\n") {
+		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if !ok {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(key)) {
+		case "installdir":
+			installDir = strings.TrimSpace(value)
+		case "appexecutable":
+			appExe = strings.TrimSpace(value)
+		}
+	}
+	if appExe == "" {
+		return ""
+	}
+	if filepath.IsAbs(appExe) {
+		return appExe
+	}
+	if installDir == "" {
+		return ""
+	}
+	return filepath.Join(installDir, appExe)
+}
+
+// qoderVersionFromPath reads the version segment from
+// ...\.qoder-versions\<version>\Qoder.exe.
+func qoderVersionFromPath(path string) string {
+	parts := strings.Split(filepath.ToSlash(path), "/")
+	for i := 0; i+1 < len(parts); i++ {
+		if strings.EqualFold(parts[i], ".qoder-versions") {
+			return parts[i+1]
+		}
+	}
+	return ""
+}
+
+// qoderExecutableVersion reads productVersion from the versioned build
+// manifest next to the app executable, and falls back to `--version` for the
+// CLI binary.
+func qoderExecutableVersion(exe string) string {
+	base := strings.ToLower(filepath.Base(exe))
+	if strings.HasPrefix(base, "qodercli") || strings.HasPrefix(base, "qoder-cli") {
+		return probeCommandVersion(exe)
+	}
+	manifest := filepath.Join(filepath.Dir(exe), "resources", "build-manifest.json")
+	if data, err := os.ReadFile(manifest); err == nil {
+		var m struct {
+			ProductVersion string `json:"productVersion"`
+		}
+		if json.Unmarshal(data, &m) == nil && strings.TrimSpace(m.ProductVersion) != "" {
+			return strings.TrimSpace(m.ProductVersion)
+		}
+	}
+	return probeVersion(exe)
 }
 
 // claudeDesktopPathVersion extracts the MSIX package version from a path like
